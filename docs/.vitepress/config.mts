@@ -20,6 +20,8 @@ export default defineConfig({
   description: SITE_DESCRIPTION,
   base: "/zstd.zig/",
   lastUpdated: true,
+  // Keep .html URLs: GitHub Pages serves them directly and every canonical
+  // URL, sitemap entry, and internal link is generated with the extension.
   cleanUrls: false,
 
   sitemap: {
@@ -31,19 +33,12 @@ export default defineConfig({
   },
 
   head: [
-    ["meta", { name: "title", content: SITE_NAME }],
-    ["meta", { name: "description", content: SITE_DESCRIPTION }],
-    ["meta", { name: "keywords", content: KEYWORDS }],
     ["meta", { name: "author", content: "Muhammad Fiaz" }],
     ["meta", { name: "robots", content: "index, follow" }],
     ["meta", { name: "language", content: "English" }],
     ["meta", { name: "revisit-after", content: "7 days" }],
     ["meta", { name: "generator", content: "VitePress" }],
 
-    ["meta", { property: "og:type", content: "website" }],
-    ["meta", { property: "og:url", content: SITE_URL }],
-    ["meta", { property: "og:title", content: SITE_NAME }],
-    ["meta", { property: "og:description", content: SITE_DESCRIPTION }],
     [
       "meta",
       {
@@ -62,9 +57,6 @@ export default defineConfig({
     ["meta", { property: "og:locale", content: "en_US" }],
 
     ["meta", { name: "twitter:card", content: "summary" }],
-    ["meta", { name: "twitter:url", content: SITE_URL }],
-    ["meta", { name: "twitter:title", content: SITE_NAME }],
-    ["meta", { name: "twitter:description", content: SITE_DESCRIPTION }],
     [
       "meta",
       {
@@ -148,36 +140,32 @@ gtag('config', '${GA_ID}');`,
     const pageDescription = pageData.description || SITE_DESCRIPTION;
     const canonicalUrl = `${SITE_URL}/${pageData.relativePath.replace(/(^|\/)index\.md$/, "$1").replace(/\.md$/, ".html")}`;
 
+    const isHome = pageData.relativePath === "index.md";
+    const ogTitle = pageTitle === SITE_NAME ? SITE_NAME : `${pageTitle} | ${SITE_NAME}`;
+
     pageData.frontmatter.head ??= [];
     pageData.frontmatter.head.push(
       ["link", { rel: "canonical", href: canonicalUrl }],
-      [
-        "meta",
-        {
-          property: "og:title",
-          content: `${pageTitle} | ${SITE_NAME}`,
-        },
-      ],
+      ["meta", { property: "og:title", content: ogTitle }],
       ["meta", { property: "og:url", content: canonicalUrl }],
+      ["meta", { property: "og:description", content: pageDescription }],
+      ["meta", { property: "og:type", content: isHome ? "website" : "article" }],
+      ["meta", { name: "twitter:title", content: ogTitle }],
+      ["meta", { name: "twitter:description", content: pageDescription }],
+      ["meta", { name: "twitter:url", content: canonicalUrl }],
     );
 
-    if (pageData.frontmatter.description) {
-      pageData.frontmatter.head.push(
-        [
-          "meta",
-          {
-            property: "og:description",
-            content: pageData.frontmatter.description,
-          },
-        ],
-        [
-          "meta",
-          { name: "description", content: pageData.frontmatter.description },
-        ],
-      );
-    }
+    // Every page supplies its own keyword list; fall back to the site-wide
+    // list if a page has not defined one yet.
+    const pageKeywords = pageData.frontmatter.keywords ?? KEYWORDS;
+    const keywords = Array.isArray(pageKeywords)
+      ? pageKeywords.join(", ")
+      : String(pageKeywords);
+    pageData.frontmatter.head.push([
+      "meta",
+      { name: "keywords", content: keywords },
+    ]);
 
-    const isHome = pageData.relativePath === "index.md";
     const lastUpdated = pageData.lastUpdated
       ? new Date(pageData.lastUpdated).toISOString()
       : new Date().toISOString();
@@ -215,6 +203,7 @@ gtag('config', '${GA_ID}');`,
       description: pageDescription,
       url: canonicalUrl,
       image: `${SITE_URL}/favicon.svg`,
+      inLanguage: "en-US",
       author: authorSchema,
       publisher: {
         "@type": "Organization",
@@ -243,15 +232,18 @@ gtag('config', '${GA_ID}');`,
           "Frame inspection (isFrame, getFrameHeader, getFrameContentSize, findFrameCompressedSize)",
           "Cross-platform (Linux, Windows, macOS)",
           "Zero external dependencies",
-          "Zig 0.17.0+ support",
+          "Zig 0.17.1+ support",
         ],
       });
     } else {
       const pathParts = pageData.relativePath.split("/");
+      const sectionRaw = pathParts.length > 1 ? pathParts[0] : "";
       const section =
-        pathParts.length > 1
-          ? pathParts[0].charAt(0).toUpperCase() + pathParts[0].slice(1)
-          : "Documentation";
+        sectionRaw === "api"
+          ? "API"
+          : sectionRaw
+            ? sectionRaw.charAt(0).toUpperCase() + sectionRaw.slice(1)
+            : "Documentation";
 
       Object.assign(primarySchema, {
         headline: pageTitle,
@@ -260,24 +252,53 @@ gtag('config', '${GA_ID}');`,
           "@type": "WebPage",
           "@id": canonicalUrl,
         },
-        datePublished: "2026-01-01T00:00:00Z",
+        isPartOf: {
+          "@type": "WebSite",
+          name: SITE_NAME,
+          url: SITE_URL,
+        },
         dateModified: lastUpdated,
       });
     }
     graph.push(primarySchema);
 
-    const breadcrumbs: Record<string, unknown>[] = [
-      { "@type": "ListItem", position: 1, name: "Home", item: `${SITE_URL}/` },
-    ];
     if (!isHome) {
-      breadcrumbs.push({
+      const sectionNames: Record<string, string> = {
+        api: "API",
+        examples: "Examples",
+        guide: "Guide",
+      };
+      const itemListElement: Record<string, unknown>[] = [
+        { "@type": "ListItem", position: 1, name: "Home", item: `${SITE_URL}/` },
+      ];
+      const segments = pageData.relativePath
+        .replace(/\.md$/, "")
+        .split("/")
+        .filter(Boolean);
+      if (segments[segments.length - 1] === "index") segments.pop();
+
+      let position = 2;
+      let sectionPath = "";
+      // A section gets its own breadcrumb step only when it has an index page
+      // (api/ and examples/ do; guide/ starts directly at its first page).
+      for (let i = 0; i < segments.length - 1; i++) {
+        sectionPath += `/${segments[i]}`;
+        if (segments[i] !== "api" && segments[i] !== "examples") continue;
+        itemListElement.push({
+          "@type": "ListItem",
+          position: position++,
+          name: sectionNames[segments[i]] ?? segments[i],
+          item: `${SITE_URL}${sectionPath}/`,
+        });
+      }
+      itemListElement.push({
         "@type": "ListItem",
-        position: 2,
+        position,
         name: pageTitle,
         item: canonicalUrl,
       });
+      graph.push({ "@type": "BreadcrumbList", itemListElement });
     }
-    graph.push({ "@type": "BreadcrumbList", itemListElement: breadcrumbs });
 
     pageData.frontmatter.head.push([
       "script",
@@ -291,6 +312,24 @@ gtag('config', '${GA_ID}');`,
 
   themeConfig: {
     siteTitle: "zstd.zig",
+
+    outline: {
+      level: [2, 3],
+      label: "On this page",
+    },
+
+    docFooter: {
+      prev: "Previous page",
+      next: "Next page",
+    },
+
+    returnToTopLabel: "Return to top",
+    sidebarMenuLabel: "Menu",
+    darkModeSwitchLabel: "Appearance",
+    lightModeSwitchTitle: "Switch to light mode",
+    darkModeSwitchTitle: "Switch to dark mode",
+    langMenuLabel: "Language",
+    externalLinkIcon: true,
 
     nav: [
       { text: "Home", link: "/" },

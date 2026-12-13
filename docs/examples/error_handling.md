@@ -1,6 +1,7 @@
 ---
 title: Error Handling
 description: Corruption, truncation, and buffer error handling with ZstdError.
+keywords: "error handling example, ZstdError, corrupted data, truncated frame, buffer errors, errorToString"
 ---
 
 # Error Handling

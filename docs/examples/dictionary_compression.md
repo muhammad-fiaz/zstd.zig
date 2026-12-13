@@ -1,6 +1,7 @@
 ---
 title: Dictionary Compression
 description: Training a dictionary, compressing small records against it, and decoding with it.
+keywords: "dictionary compression example, small records, shared dictionary, compress with dictionary, zstd records"
 ---
 
 # Dictionary Compression

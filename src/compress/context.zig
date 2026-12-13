@@ -47,8 +47,8 @@ pub const CompressionContext = struct {
         if (options.workers > 0) {
             const io = if (options.io) |user_io| user_io else blk: {
                 const threaded = try allocator.create(std.Io.Threaded);
-                errdefer allocator.destroy(threaded);
                 threaded.* = std.Io.Threaded.init(allocator, .{});
+                // From here `self.deinit` owns the threaded IO on the error path.
                 self.owned_threaded_io = threaded;
                 break :blk threaded.io();
             };
@@ -78,6 +78,7 @@ pub const CompressionContext = struct {
     pub fn setLevel(self: *CompressionContext, level: i32) void {
         self.options = compress_mod.getCompressionParameters(level, 0, 0);
         self.stream.options = self.options;
+        self.stream.refreshWindowLimit();
         if (self.mt_compressor) |mt| mt.options = self.options;
     }
 
@@ -88,8 +89,13 @@ pub const CompressionContext = struct {
     }
 
     pub fn setWindowLog(self: *CompressionContext, log: u8) void {
-        self.options.windowLog = log;
-        if (self.mt_compressor) |mt| mt.options.windowLog = log;
+        // `0` means "derive from the level and input"; anything else is a
+        // power-of-two window log, held to what the format and target can shift.
+        const clamped: u8 = if (log == 0) 0 else @max(constants.window_log_min, @min(constants.window_log_max, log));
+        self.options.windowLog = clamped;
+        self.stream.options.windowLog = clamped;
+        self.stream.refreshWindowLimit();
+        if (self.mt_compressor) |mt| mt.options.windowLog = clamped;
     }
 
     pub fn setLongDistanceMatching(self: *CompressionContext, enable: bool) void {
@@ -105,12 +111,14 @@ pub const CompressionContext = struct {
 
     pub fn setStrategy(self: *CompressionContext, strategy: constants.Strategy) void {
         self.options.strategy = strategy;
+        self.stream.options.strategy = strategy;
         if (self.mt_compressor) |mt| mt.options.strategy = strategy;
     }
 
     pub fn setOptions(self: *CompressionContext, options: compress_mod.CompressionOptions) !void {
         self.options = options;
         self.stream.options = options;
+        self.stream.refreshWindowLimit();
         try self.setWorkers(options.workers);
         if (self.mt_compressor) |mt| {
             mt.options = options;
@@ -142,7 +150,9 @@ pub const CompressionContext = struct {
                 const threaded = try self.allocator.create(std.Io.Threaded);
                 errdefer self.allocator.destroy(threaded);
                 threaded.* = std.Io.Threaded.init(self.allocator, .{});
+                errdefer threaded.deinit();
                 self.owned_threaded_io = threaded;
+                errdefer self.owned_threaded_io = null;
                 break :blk threaded.io();
             };
             const mt = try self.allocator.create(mt_mod.MTCompressor);
@@ -185,6 +195,33 @@ pub const CompressionContext = struct {
         }
     }
 };
+
+test "setWindowLog keeps window state in sync and clamps extreme logs" {
+    var ctx = CompressionContext.init(std.testing.allocator);
+    defer ctx.deinit();
+
+    ctx.setWindowLog(23);
+    try std.testing.expectEqual(@as(u8, 23), ctx.options.windowLog);
+    try std.testing.expectEqual(@as(u8, 23), ctx.stream.options.windowLog);
+    try std.testing.expectEqual(@as(usize, 1) << 23, ctx.stream.historyLimit);
+
+    ctx.setWindowLog(255);
+    try std.testing.expectEqual(constants.window_log_max, ctx.options.windowLog);
+    try std.testing.expectEqual(constants.window_log_max, ctx.stream.options.windowLog);
+    try std.testing.expectEqual(@as(usize, 1) << @intCast(constants.window_log_max), ctx.stream.historyLimit);
+
+    ctx.setWindowLog(0);
+    try std.testing.expectEqual(@as(u8, 0), ctx.options.windowLog);
+    try std.testing.expectEqual(@as(usize, 1) << 17, ctx.stream.historyLimit);
+}
+
+test "setStrategy reaches the streaming and multithreaded options" {
+    var ctx = CompressionContext.init(std.testing.allocator);
+    defer ctx.deinit();
+    ctx.setStrategy(.greedy);
+    try std.testing.expectEqual(@as(?constants.Strategy, .greedy), ctx.stream.options.strategy);
+    try std.testing.expectEqual(@as(?constants.Strategy, .greedy), ctx.options.strategy);
+}
 
 /// High-level client encoder with explicit configuration and lifecycle control.
 pub const Encoder = struct {

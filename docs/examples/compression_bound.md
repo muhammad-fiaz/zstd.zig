@@ -1,6 +1,7 @@
 ---
 title: Compression Bound
 description: Sizing output buffers with compressBound and safe preallocated compression.
+keywords: "compressBound, output buffer sizing, preallocated buffer, safe compression, compression example"
 ---
 
 # Compression Bound

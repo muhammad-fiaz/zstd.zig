@@ -1,6 +1,7 @@
 ---
 title: Window Limit
 description: Bounding how large a declared window the decoder will accept.
+keywords: "window limit example, maxWindowSize, decompression safety, denial of service, frame window bound"
 ---
 
 # Window Limit

@@ -96,7 +96,7 @@ pub fn getFrameHeader(src: []const u8) errors.ZstdError!types.FrameHeader {
     if (singleSegment != 0) windowSize = contentSize;
     if (windowSize == constants.contentsize_unknown) windowSize = 0;
     const block_max_raw: u64 = @min(windowSize, constants.block_size_max);
-    const blockMax: u32 = if (block_max_raw > 0xFFFFFFFF) 0xFFFFFFFF else @intCast(block_max_raw);
+    const blockMax: u32 = @intCast(block_max_raw);
     const effective_block_max = if (blockMax == 0 and singleSegment == 0) @as(u32, constants.block_size_max) else blockMax;
     return types.FrameHeader{
         .frameType = .regular,
@@ -108,6 +108,45 @@ pub fn getFrameHeader(src: []const u8) errors.ZstdError!types.FrameHeader {
         .contentSize = contentSize,
     };
 }
+
+/// A window size as the frame header can describe it: a power of two plus a
+/// three-bit mantissa in eighths of that power.
+pub const WindowRepresentation = struct {
+    log: u8,
+    mantissa: u3,
+    /// The exact window size the descriptor encodes, which is at most the
+    /// requested one.
+    size: u64,
+};
+
+/// Rounds `windowSize` down to the largest size the frame header can encode.
+///
+/// The descriptor is `(log - 10) << 3 | mantissa` and means
+/// `1 << log + mantissa * (1 << (log - 3))`. Writing only the log (mantissa 0)
+/// would throw away up to 7/8 of a power of two of match reach, so the encoder
+/// must use the same rounding the header performs.
+pub fn representableWindow(windowSize: u64) WindowRepresentation {
+    const min_window: u64 = @as(u64, 1) << @intCast(constants.window_log_absolutemin);
+    const max_window: u64 = @as(u64, 1) << @intCast(constants.window_log_max);
+    const ws = std.math.clamp(windowSize, min_window, max_window);
+    var log: u8 = @intCast(std.math.log2_int(u64, ws));
+    if (log < constants.window_log_absolutemin) log = constants.window_log_absolutemin;
+    var base: u64 = @as(u64, 1) << @intCast(log);
+    if (base > ws) {
+        // Clamping can leave `ws` just below the power its log names; step down
+        // once so the mantissa arithmetic never underflows.
+        log -= 1;
+        base >>= 1;
+    }
+    const step = base >> 3;
+    const mantissa: u3 = @intCast(@min(@as(u64, 7), (ws - base) / step));
+    return .{ .log = log, .mantissa = mantissa, .size = base + @as(u64, mantissa) * step };
+}
+
+/// The largest header `writeFrameHeader` can produce: magic, frame header
+/// descriptor, window descriptor, a four-byte dictionary id and an eight-byte
+/// content size. Callers use it to validate a destination before writing.
+pub const max_frame_header_size: usize = 4 + 1 + 1 + 4 + 8;
 
 pub fn writeFrameHeader(buf: []u8, contentSize: ?u64, windowSize: u64, dictId: u32, checksum: bool, singleSegment: bool) usize {
     var pos: usize = 0;
@@ -135,10 +174,8 @@ pub fn writeFrameHeader(buf: []u8, contentSize: ?u64, windowSize: u64, dictId: u
     }
     fhd |= (fcs_code << 6);
     if (!singleSegment) {
-        const ws = if (windowSize == 0) @as(u64, 1) << @as(std.math.Log2Int(u64), @intCast(constants.window_log_limit_default)) else windowSize;
-        var windowLog: u8 = @intCast(@min(std.math.log2_int(u64, ws), @as(u64, constants.window_log_max)));
-        if (windowLog < constants.window_log_absolutemin) windowLog = constants.window_log_absolutemin;
-        const wl_byte: u8 = @as(u8, (windowLog - constants.window_log_absolutemin) << 3);
+        const rep = representableWindow(if (windowSize == 0) @as(u64, 1) << @as(std.math.Log2Int(u64), @intCast(constants.window_log_limit_default)) else windowSize);
+        const wl_byte: u8 = @as(u8, (rep.log - constants.window_log_absolutemin) << 3) | @as(u8, rep.mantissa);
         buf[pos] = fhd;
         pos += 1;
         buf[pos] = wl_byte;
@@ -262,6 +299,43 @@ test "frame header unknown content size" {
     var buf: [18]u8 = undefined;
     const n = writeFrameHeader(&buf, 0, 1 << 20, 0, false, true);
     try testing.expect(n >= 5);
+}
+
+test "window descriptor keeps the three-bit mantissa" {
+    // The window descriptor is a power of two plus a mantissa in eighths of
+    // that power; writing only the log would drop up to 7/8 of the reach. Check
+    // exact powers, in-between values, boundaries and rounding down.
+    const samples = [_]u64{
+        1,                         512,     1024,          1025,
+        1152,                      1200,    1408,          1409,
+        1536,                      1920,    2047,          2048,
+        2049,                      3072,    1 << 16,       (1 << 16) + (1 << 13),
+        (1 << 16) + (1 << 13) - 1, 1 << 20, 5 * (1 << 18), (1 << 31) - 1,
+    };
+    for (samples) |ws| {
+        const rep = representableWindow(ws);
+        var buf: [18]u8 = undefined;
+        const n = writeFrameHeader(&buf, null, ws, 0, false, false);
+        const fh = try getFrameHeader(buf[0..n]);
+        try testing.expectEqual(rep.size, fh.windowSize);
+        // What `rep` says feeding back in must reproduce itself.
+        var buf2: [18]u8 = undefined;
+        const n2 = writeFrameHeader(&buf2, null, rep.size, 0, false, false);
+        const fh2 = try getFrameHeader(buf2[0..n2]);
+        try testing.expectEqual(rep.size, fh2.windowSize);
+    }
+}
+
+test "window rounds down, never up, inside each octave" {
+    // Between powers, the header takes the largest representable value not
+    // exceeding the request; 1 + k/8 steps round down to k.
+    var k: u64 = 1;
+    while (k < 8) : (k += 1) {
+        const base: u64 = 1 << 14;
+        const step = base >> 3;
+        try testing.expectEqual(base + k * step, representableWindow(base + k * step + step - 1).size);
+        try testing.expectEqual(base + k * step, representableWindow(base + k * step).size);
+    }
 }
 
 test "frame header dictionary id" {

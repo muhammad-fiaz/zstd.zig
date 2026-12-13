@@ -1,6 +1,7 @@
 ---
 title: Basic Compression
 description: Basic one-shot compression and decompression round-trip in pure Zig.
+keywords: "basic compression example, one-shot zstd, compress decompress zig, round trip, hello zstd"
 ---
 
 # Basic Compression

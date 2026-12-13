@@ -1,6 +1,7 @@
 ---
 title: Custom Allocator
 description: Custom memory tracking allocator and allocation accounting with zstd.zig.
+keywords: "custom allocator, memory tracking, allocation accounting, zig allocator example, leak detection"
 ---
 
 # Custom Allocator
@@ -113,9 +114,9 @@ pub fn main() !void {
 ## Output
 
 ```text
-Compressed 330 -> 79 bytes with tracking allocator: 10 allocs, 603 bytes net (live)
+Compressed 330 -> 79 bytes with tracking allocator: 8 allocs, 603 bytes net (live)
 Decompressed 330 bytes, verified
-After free: 24 allocs, 24 frees, 0 bytes net (balanced)
+After free: 21 allocs, 21 frees, 0 bytes net (balanced)
 ```
 
 ## Explanation

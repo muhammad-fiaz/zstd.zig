@@ -2,11 +2,13 @@
 layout: home
 title: zstd.zig
 titleTemplate: Native Zig Compression Library
+description: "A complete native Zig implementation of Zstandard compression for Zig 0.17.1. No C bindings, no dependencies."
+keywords: "native zig zstandard, pure zig compression, zstd.zig, lossless compression, streaming compression, dictionary compression, cross-platform zig"
 
 hero:
   name: zstd.zig
   text: Native Zig Compression Library
-  tagline: "A complete native Zig implementation of Zstandard compression. No C bindings, no dependencies. Supports compression, decompression, streaming, and dictionary-based operations for Zig 0.17.0+."
+  tagline: "A complete native Zig implementation of Zstandard compression. No C bindings, no dependencies. Supports compression, decompression, streaming, and dictionary-based operations for Zig 0.17.1+."
   actions:
     - theme: brand
       text: Get Started

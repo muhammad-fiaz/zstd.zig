@@ -1,6 +1,7 @@
 ---
 title: Prepared Dictionary
 description: Preparing dictionary state once and reusing it across many operations.
+keywords: "prepared dictionary, entropy tables, reuse dictionary, fast setup, prepared dictionary example"
 ---
 
 # Prepared Dictionary

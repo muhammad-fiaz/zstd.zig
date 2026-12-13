@@ -1,6 +1,7 @@
 ---
 title: Advanced Params
 description: Custom window size, checksums, and search strategies via CompressionOptions.
+keywords: "advanced compression options, window size example, checksum example, hash log, chain log, search log"
 ---
 
 # Advanced Params
@@ -52,7 +53,7 @@ pub fn main() !void {
 ## Output
 
 ```text
-Advanced compress: 2250 -> 94 (strategy=btopt, window_log=20)
+Advanced compress: 2250 -> 89 (strategy=btopt, window_log=20)
 Decompressed 2250 bytes, checksum validated
 ```
 

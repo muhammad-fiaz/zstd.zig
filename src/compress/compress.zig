@@ -24,7 +24,10 @@ pub const CompressionOptions = struct {
     searchLog: u8 = 0,
     minMatch: u8 = 0,
     targetLength: u32 = 0,
-    strategy: constants.Strategy = .fast,
+    /// Explicit search/parse strategy. `null` means "use the one the level's
+    /// parameters name", which is what makes higher levels actually search
+    /// harder; a concrete value overrides the level's choice.
+    strategy: ?constants.Strategy = null,
     checksum: bool = false,
     dictId: u32 = 0,
     /// Dictionary whose content the first block may match back into.
@@ -51,6 +54,12 @@ pub const CompressionOptions = struct {
     /// Optional IO interface for worker pool synchronization.
     io: ?std.Io = null,
 
+    /// The strategy these options select: an explicit override when present,
+    /// otherwise the one the level's parameters name.
+    pub fn effectiveStrategy(self: CompressionOptions, src_size: usize) constants.Strategy {
+        return self.strategy orelse @import("parameters.zig").getParams(self.level, src_size, 0).strategy;
+    }
+
     /// The long-distance parameters these options ask for, with the zeros
     /// filled in from the level's parameters.
     pub fn ldmParams(self: CompressionOptions, window_log: u8) ldm_mod.Params {
@@ -61,7 +70,7 @@ pub const CompressionOptions = struct {
             .minMatchLength = self.ldmMinMatch,
             .hashRateLog = self.ldmHashRateLog,
         };
-        if (params.enabled) params.adjust(window_log, self.strategy, self.hashLog);
+        if (params.enabled) params.adjust(window_log, self.effectiveStrategy(0), self.hashLog);
         return params;
     }
 };
@@ -147,7 +156,7 @@ pub fn planFrame(options: CompressionOptions, src_len: usize) FramePlan {
     // carries no window descriptor: its window is the whole content, which
     // always covers every distance an LDM match can use.
     const declared_window_size: u64 = if (options.windowLog != 0)
-        @as(u64, 1) << @as(std.math.Log2Int(u64), @intCast(options.windowLog))
+        @as(u64, 1) << @as(std.math.Log2Int(u64), @intCast(@max(constants.window_log_min, @min(options.windowLog, constants.window_log_max))))
     else if (src_len == 0)
         1024
     else
@@ -160,34 +169,32 @@ pub fn planFrame(options: CompressionOptions, src_len: usize) FramePlan {
     // Long-distance matching needs a window wide enough for a "long" distance,
     // so enabling it raises the window floor, and the LDM table is sized from
     // that same window: a distance the frame cannot hold is never written.
-    const ldm_window_log: u8 = @intCast(@min(constants.window_log_max, 64 - @clz(@max(effective_window_size, @as(u64, 1) << @intCast(ldm_mod.min_window_log)))));
-    const ldm_params = options.ldmParams(@max(if (options.windowLog != 0) options.windowLog else 0, if (options.longDistanceMatching) ldm_mod.min_window_log else 0));
+    const ldm_window_log: u8 = @min(constants.window_log_max, @as(u8, std.math.log2_int(u64, @max(effective_window_size, @as(u64, 1) << @intCast(ldm_mod.min_window_log)))) + 1);
+    const ldm_params = options.ldmParams(@max(if (options.windowLog != 0) @max(constants.window_log_min, @min(options.windowLog, constants.window_log_max)) else 0, if (options.longDistanceMatching) ldm_mod.min_window_log else 0));
     var ldm_effective = ldm_params;
     if (ldm_effective.enabled) ldm_effective.windowLog = ldm_window_log;
     const window_size: u64 = if (single_segment)
         @max(declared_window_size, @as(u64, 1024))
     else
-        @max(declared_window_size, if (ldm_effective.enabled) @as(u64, 1) << @intCast(ldm_mod.min_window_log) else 0);
+        // The header can only describe a power of two plus a three-bit
+        // mantissa, so the plan adopts the header's rounding. Using a bigger
+        // value here would let the finder emit distances the declared window
+        // does not cover; using only the power of two would give up reach the
+        // header can express.
+        header_mod.representableWindow(@max(declared_window_size, if (ldm_effective.enabled) @as(u64, 1) << @intCast(ldm_mod.min_window_log) else 0)).size;
     const dict_id: u32 = if (options.dictId != 0) options.dictId else if (options.dictionary) |d| d.dictId() else 0;
-    // The window this frame can reach, capped at 64 MiB. Everything here stays in
-    // the target's own integer type: `window_size` is a `u64` because the frame
-    // header carries a 64-bit value, and `log2_int` reports a `u64` too. Neither
-    // fits the 32-bit `usize` these results are used as, so the narrowing happens
-    // before the shift rather than after it.
-    const window_log: u5 = @intCast(@min(
-        @as(u64, constants.window_log_max),
-        std.math.log2_int(usize, @as(usize, @intCast(@min(window_size, @as(u64, std.math.maxInt(usize)))))),
-    ));
-    const history_limit: usize = @min(@as(usize, 1) << window_log, 64 * 1024 * 1024);
+    // The window this frame can reach, capped at 64 MiB. The exact declared
+    // size matters: a 5 MiB frame keeps 5 MiB of history, not the 4 MiB a
+    // power-of-two truncation would keep.
+    const history_limit: usize = @min(
+        @as(usize, @intCast(@min(window_size, @as(u64, std.math.maxInt(usize))))),
+        64 * 1024 * 1024,
+    );
     // A block can be larger than the window the frame declares, so the finder's
-    // reach is bounded separately from the history buffer. Without this, a
-    // small window plus a large block produces matches the frame header never
-    // promised to describe, and the frame is then rejected by a conforming
-    // decoder, this one included.
-    const search_window: u32 = search_mod.windowLimitFor(@intCast(@min(
-        @as(u64, constants.window_log_max),
-        std.math.log2_int(usize, @as(usize, @intCast(@min(@max(window_size, 1024), @as(u64, std.math.maxInt(usize)))))),
-    )));
+    // reach is bounded separately from the history buffer. The bound is the
+    // exact declared window, not the power of two below it: the window
+    // descriptor's mantissa is what makes those extra bytes describable.
+    const search_window: u32 = @intCast(@min(window_size, @as(u64, std.math.maxInt(u32))));
     return .{
         .single_segment = single_segment,
         .window_size = window_size,
@@ -226,6 +233,25 @@ pub const BodyConfig = struct {
     /// block open for the next one to continue.
     ends_frame: bool = true,
 };
+
+/// The search configuration `options` asks for: the level's strategy, with any
+/// explicitly set table/log/parser fields overriding it. Modes and sizes remain
+/// zero-able, so leaving a field at its default keeps the level's value.
+pub fn searchConfigForOptions(level: i32, src_size: usize, options: CompressionOptions) block_mod.BlockSearch {
+    var config = block_mod.searchConfigForSize(options.effectiveStrategy(src_size), level, src_size);
+    if (options.hashLog != 0) config.params.hashLog = options.hashLog;
+    if (options.chainLog != 0) {
+        config.params.chainLog = options.chainLog;
+        config.params.treeLog = options.chainLog;
+    }
+    if (options.searchLog != 0) {
+        const log = @min(options.searchLog, 15);
+        config.params.searchDepth = @as(u16, 1) << @as(u4, @intCast(log));
+    }
+    if (options.minMatch != 0) config.params.minMatch = options.minMatch;
+    if (options.targetLength != 0) config.params.targetLength = options.targetLength;
+    return config;
+}
 
 /// The block loop shared by the one-shot path and each multithreaded job:
 /// writes the blocks covering `src` (no frame header, no checksum) and returns
@@ -268,7 +294,8 @@ pub fn compressBodyInto(
     if (cfg.prefix.len > 0) try history.appendSlice(allocator, cfg.prefix);
     var window: block_mod.BlockWindow = .{};
     defer window.deinit(allocator);
-    const block_config = block_mod.searchConfigFor(options.strategy, options.level);
+    const block_config = searchConfigForOptions(options.level, src.len, options);
+    const strategy = options.effectiveStrategy(src.len);
 
     const blockMax = constants.block_size_max;
     var pos: usize = 0;
@@ -277,32 +304,53 @@ pub fn compressBodyInto(
         const remaining = src.len - srcPos;
         const chunk = @min(remaining, blockMax);
         const is_last = cfg.ends_frame and (srcPos + chunk >= src.len);
-        const written = try block_mod.compressBlockWithWindow(
-            allocator,
-            dst[pos..],
-            src[srcPos .. srcPos + chunk],
-            is_last,
-            &entropy,
-            &block_config,
-            if (cfg.ldm) |l| l.ldmMatchesIn(cfg.ldm_frame_offset + srcPos, chunk, @constCast(ldm_scratch)) else null,
-            history.items,
-            &window,
-            plan.search_window,
-        );
+        const long_for_block = if (cfg.ldm) |l| l.ldmMatchesIn(cfg.ldm_frame_offset + srcPos, chunk, @constCast(ldm_scratch)) else null;
+        // With no dictionary or multithreaded job prefix, the input already is
+        // the contiguous history-plus-block buffer; search it in place instead
+        // of copying the accumulated window into scratch for every block.
+        const written = if (cfg.prefix.len == 0)
+            try block_mod.compressBlockWithWindowContiguous(
+                allocator,
+                dst[pos..],
+                src[0 .. srcPos + chunk],
+                srcPos,
+                chunk,
+                is_last,
+                &entropy,
+                &block_config,
+                long_for_block,
+                plan.search_window,
+            )
+        else
+            try block_mod.compressBlockWithWindow(
+                allocator,
+                dst[pos..],
+                src[srcPos .. srcPos + chunk],
+                is_last,
+                &entropy,
+                &block_config,
+                long_for_block,
+                history.items,
+                &window,
+                plan.search_window,
+            );
         pos += written;
         srcPos += chunk;
         // The block just encoded joins the history the next one may reach into.
-        if (history.items.len < plan.history_limit or history.items.len > 0) {
-            try history.appendSlice(allocator, src[srcPos - chunk .. srcPos]);
-            if (history.items.len > plan.history_limit) {
-                const drop = history.items.len - plan.history_limit;
-                std.mem.copyForwards(u8, history.items[0..plan.history_limit], history.items[drop..]);
-                history.shrinkRetainingCapacity(plan.history_limit);
+        // On the contiguous path `src` itself already holds it.
+        if (cfg.prefix.len > 0) {
+            if (history.items.len < plan.history_limit or history.items.len > 0) {
+                try history.appendSlice(allocator, src[srcPos - chunk .. srcPos]);
+                if (history.items.len > plan.history_limit) {
+                    const drop = history.items.len - plan.history_limit;
+                    std.mem.copyForwards(u8, history.items[0..plan.history_limit], history.items[drop..]);
+                    history.shrinkRetainingCapacity(plan.history_limit);
+                }
             }
         }
     }
     if (src.len == 0 and cfg.ends_frame) {
-        const written = try block_mod.compressBlockWithStrategy(allocator, dst[0..], src, true, &entropy, options.strategy, options.level, null, history.items, &window);
+        const written = try block_mod.compressBlockWithStrategy(allocator, dst[0..], src, true, &entropy, strategy, options.level, null, history.items, &window);
         pos += written;
     }
     return pos;
@@ -329,4 +377,16 @@ pub fn getCompressionParameters(level: i32, src_size: usize, window_log: u8) Com
 test "compressBound returns value" {
     const b = compressBound(100);
     try testing.expect(b > 100);
+}
+
+test "an extreme window log is bounded instead of shifting past the word" {
+    var payload: [4096]u8 = undefined;
+    var prng = std.Random.DefaultPrng.init(1234);
+    prng.random().bytes(&payload);
+    const alloc = testing.allocator;
+    const out = try @import("../zstd.zig").compressWithOptions(alloc, &payload, .{ .windowLog = 255 });
+    defer alloc.free(out);
+    const restored = try @import("../zstd.zig").decompress(alloc, out);
+    defer alloc.free(restored);
+    try testing.expectEqualSlices(u8, &payload, restored);
 }

@@ -1,11 +1,12 @@
 ---
 title: File Compression
 description: Real file compression to .zst archive and decompression with std.Io.Dir in Zig 0.17.
+keywords: "file compression example, zst archive, std.Io.Dir, directory compression, decompress file"
 ---
 
 # File Compression
 
-This example demonstrates compressing real files on disk into `.zst` archives and restoring them using Zig 0.17.0's explicit `std.Io.Dir` filesystem API. It also illustrates a complete directory compression and decompression workflow.
+This example demonstrates compressing real files on disk into `.zst` archives and restoring them using Zig 0.17.1's explicit `std.Io.Dir` filesystem API. It also illustrates a complete directory compression and decompression workflow.
 
 ## Usage Example
 
@@ -185,13 +186,13 @@ pub fn main(init: std.process.Init) !void {
 
 ```text
 1. Created source file 'example_input.txt' (616 bytes)
-2. Compressed 'example_input.txt' -> 'example_output.txt.zst' (616 -> 349 bytes, ratio: 56.66%)
+2. Compressed 'example_input.txt' -> 'example_output.txt.zst' (616 -> 353 bytes, ratio: 57.31%)
 3. Decompressed 'example_output.txt.zst' -> 'example_restored.txt' (616 bytes)
 4. Verified restored file matches original exactly!
 
 --- Directory Compression & Decompression ---
 1. Created directory 'example_src_dir' with 3 source files
-2. Compressed 'config.json' (65 B) -> 'config.json.zst' (71 B)
+2. Compressed 'config.json' (65 B) -> 'config.json.zst' (69 B)
 2. Compressed 'metrics.log' (89 B) -> 'metrics.log.zst' (88 B)
 2. Compressed 'payload.txt' (102 B) -> 'payload.txt.zst' (111 B)
 3. Restored & verified 'config.json' (65 B) bit-for-bit

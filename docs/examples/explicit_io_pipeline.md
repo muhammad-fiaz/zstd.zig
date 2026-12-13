@@ -1,11 +1,12 @@
 ---
 title: Explicit IO Pipeline
 description: Explicit std.Io Reader and Writer pipeline streaming compression, decompression, and multithreading in native Zig 0.17.
+keywords: "std.Io pipeline, Reader Writer streaming, multithreaded explicit io, zig 0.17.1 io, memory readers"
 ---
 
 # Explicit std.Io Reader & Writer Pipeline Streaming
 
-This example demonstrates connecting native Zig Zstandard to Zig 0.17.0's explicit I/O subsystem (`std.Io`) via memory readers (`std.Io.Reader.fixed`), dynamic allocating writers (`std.Io.Writer.Allocating`), bounded fixed-buffer writers (`std.Io.Writer.fixed`), and multithreaded explicit I/O (`std.Io.Threaded`).
+This example demonstrates connecting native Zig Zstandard to Zig 0.17.1's explicit I/O subsystem (`std.Io`) via memory readers (`std.Io.Reader.fixed`), dynamic allocating writers (`std.Io.Writer.Allocating`), bounded fixed-buffer writers (`std.Io.Writer.fixed`), and multithreaded explicit I/O (`std.Io.Threaded`).
 
 ## Usage Example
 
@@ -100,12 +101,12 @@ pub fn main(init: std.process.Init) !void {
 Explicit std.Io Reader/Writer Pipeline Streaming
 ==================================================
 1. Generated input stream: 43000 bytes (500 records)
-2. Stream-compressed: 43000 -> 222 bytes (ratio: 0.52%)
-3. Stream-decompressed: 222 -> 43000 bytes
+2. Stream-compressed: 43000 -> 99 bytes (ratio: 0.23%)
+3. Stream-decompressed: 99 -> 43000 bytes
 4. Verified restored data matches input bit-for-bit!
 
 --- Explicit std.Io Multithreaded Pipeline ---
-4-worker parallel compression: 43000 -> 227 bytes (verified bit-for-bit)
+4-worker parallel compression: 43000 -> 104 bytes (verified bit-for-bit)
 ==================================================
 Explicit std.Io pipeline completed successfully.
 ```

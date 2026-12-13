@@ -1,6 +1,7 @@
 ---
 title: Custom Level
 description: Numeric compression levels 1-22 via compressWithLevel.
+keywords: "compression level example, compressWithLevel, numeric levels, level 1 to 22, zstd level tuning"
 ---
 
 # Custom Level

@@ -45,10 +45,9 @@ pub const StreamingCompressor = struct {
     /// and the history kept for matching must agree, or the frame declares one
     /// window and encodes matches beyond it.
     fn declaredWindow(options: compress_mod.CompressionOptions) usize {
-        return if (options.windowLog != 0)
-            @as(usize, 1) << @intCast(options.windowLog)
-        else
-            @as(usize, 1) << 17;
+        if (options.windowLog == 0) return @as(usize, 1) << 17;
+        const window_log = @max(constants.window_log_min, @min(options.windowLog, constants.window_log_max));
+        return @as(usize, 1) << @intCast(window_log);
     }
 
     pub fn init(allocator: std.mem.Allocator, level: i32) !StreamingCompressor {
@@ -88,6 +87,13 @@ pub const StreamingCompressor = struct {
         self.pending.deinit(self.allocator);
         self.history.deinit(self.allocator);
         self.window.deinit(self.allocator);
+    }
+
+    /// Recomputes `historyLimit` from `options.windowLog`. Callers that change
+    /// `options` directly must call this; the window the finder may reach and
+    /// the window the frame header declares must agree.
+    pub fn refreshWindowLimit(self: *StreamingCompressor) void {
+        self.historyLimit = declaredWindow(self.options);
     }
 
     pub fn setPledgedSrcSize(self: *StreamingCompressor, size: ?u64) void {
@@ -152,11 +158,16 @@ pub const StreamingCompressor = struct {
     /// the output has no room, consuming nothing; the caller must retry with a
     /// larger buffer. The block is searched with the accumulated history in
     /// front, so a match can cross a block boundary as in a single-shot frame.
-    fn emitBlock(self: *StreamingCompressor, out: []u8, outPos: *usize, is_last: bool) !?usize {
+    /// `trailing` is room that must stay free after this block: when it is the
+    /// frame's last block, the checksum follows it and a short `out` must fail
+    /// before the last block lands, not after.
+    fn emitBlock(self: *StreamingCompressor, out: []u8, outPos: *usize, is_last: bool, trailing: usize) !?usize {
         const chunk = @min(self.pending.items.len, constants.block_size_max);
         if (chunk == 0) return 0;
-        if (out.len - outPos.* < roomFor(chunk)) return null;
-        const config = block_mod.searchConfigFor(self.options.strategy, self.options.level);
+        if (out.len - outPos.* < roomFor(chunk) + trailing) return null;
+        // The stream has no total size to select a level table from, so it uses
+        // the same large-input table the reference uses for unknown sizes.
+        const config = compress_mod.searchConfigForOptions(self.options.level, 0, self.options);
         const written = try block_mod.compressBlockWithWindow(
             self.allocator,
             out[outPos.*..],
@@ -188,10 +199,13 @@ pub const StreamingCompressor = struct {
         while (self.pending.items.len >= min_to_emit) {
             // A block is only marked last when it is the final one *and* the
             // frame really ends here, so an `.end` call that runs out of output
-            // leaves a frame the caller can finish with the next call.
+            // leaves a frame the caller can finish with the next call. A
+            // `.flush` passes `finish = false`: it ends the current *block* so
+            // the data becomes decodable, but must leave the *frame* open.
             const remaining_after = self.pending.items.len - @min(self.pending.items.len, constants.block_size_max);
             const is_last = finish and remaining_after == 0;
-            const consumed = try self.emitBlock(out, outPos, is_last) orelse {
+            const trailing: usize = if (is_last and self.options.checksum) 4 else 0;
+            const consumed = try self.emitBlock(out, outPos, is_last, trailing) orelse {
                 // Room for some blocks is progress; room for none at all is a
                 // caller that cannot satisfy a `.flush` or `.end` request.
                 if (required and !emitted_any) return error.DstSizeTooSmall;
@@ -205,12 +219,30 @@ pub const StreamingCompressor = struct {
     }
 
     pub fn compressStream(self: *StreamingCompressor, out: []u8, inData: []const u8, directive: EndDirective) errors.ZstdError!struct { inConsumed: usize, outProduced: usize, remaining: usize } {
-        if (self.finished and directive != .end) return error.StageWrong;
+        // Once a frame is complete, the stream cannot be reused without a
+        // `reset`; accepting another call would append a second last block and
+        // checksum to a frame already closed.
+        if (self.finished) return error.StageWrong;
         var outPos: usize = 0;
+        const header_emitted_this_call = !self.headerWritten;
+        // A call that fails produces no output; if it wrote a frame header into
+        // `out`, that header was never handed back, so it must not stay
+        // recorded as written. A caller retrying with a larger buffer gets a
+        // complete frame.
+        errdefer if (header_emitted_this_call) {
+            self.headerWritten = false;
+        };
         if (!self.headerWritten) {
             const windowSize: u64 = declaredWindow(self.options);
             const singleSegment = self.options.contentSize != null and self.options.contentSize.? < 256 * 1024 and windowSize >= (self.options.contentSize orelse 0);
-            const headerSize = header_mod.writeFrameHeader(out[outPos..], self.options.contentSize, windowSize, self.options.dictId, self.options.checksum, singleSegment);
+            // Build the header in local storage first: its size depends on the
+            // dictionary id and content size, and a caller's `out` may be too
+            // short for any of it. Writing straight into `out` would index past
+            // a buffer that cannot hold the frame header.
+            var header_buf: [header_mod.max_frame_header_size]u8 = undefined;
+            const headerSize = header_mod.writeFrameHeader(&header_buf, self.options.contentSize, windowSize, self.options.dictId, self.options.checksum, singleSegment);
+            if (out.len < outPos + headerSize) return error.DstSizeTooSmall;
+            @memcpy(out[outPos .. outPos + headerSize], header_buf[0..headerSize]);
             outPos += headerSize;
             self.headerWritten = true;
         }
@@ -225,12 +257,17 @@ pub const StreamingCompressor = struct {
             // the input stays buffered.
             .cont => _ = try self.drain(out, &outPos, false, false, constants.block_size_max),
             // A flush ends the current block even if it is partial, which is what
-            // makes the output decodable at this point.
-            .flush => _ = try self.drain(out, &outPos, true, true, 1),
+            // makes the output decodable at this point. It must not mark that
+            // block as the frame's last: more input may follow.
+            .flush => _ = try self.drain(out, &outPos, false, true, 1),
             .end => {
+                const checksum_room: usize = if (self.options.checksum) 4 else 0;
                 if (self.pending.items.len == 0) {
                     // An empty stream still needs a last block so the frame ends.
-                    if (out.len - outPos < 3) return error.DstSizeTooSmall;
+                    // The checksum that follows it must fit in the same call; a
+                    // last block written without its checksum would leave a frame
+                    // that a retry can no longer complete correctly.
+                    if (out.len - outPos < 3 + checksum_room) return error.DstSizeTooSmall;
                     outPos += try block_mod.compressBlock(self.allocator, out[outPos..], &[_]u8{}, true, &self.entropy);
                 } else {
                     const done = try self.drain(out, &outPos, true, true, 1);
@@ -304,6 +341,132 @@ const AllocCounter = struct {
         };
     }
 };
+test "StreamingCompressor flush emits a partial block without ending the frame" {
+    const alloc = testing.allocator;
+    var sc = try StreamingCompressor.init(alloc, 3);
+    defer sc.deinit();
+    var buf: [1 << 17]u8 = undefined;
+    var frame = std.ArrayList(u8).empty;
+    defer frame.deinit(alloc);
+    const zstd = @import("../zstd.zig");
+
+    const payload = "hello flush, this is one partial block";
+    const a = try sc.compressStream(&buf, payload[0..11], .flush);
+    try frame.appendSlice(alloc, buf[0..a.outProduced]);
+    try testing.expect(!sc.finished);
+    try testing.expectEqual(@as(usize, 0), a.remaining);
+    // Output so far is a truncated frame, not a complete one: a `.flush`
+    // leaves the last-block marker unset on the block it ended. A one-shot
+    // decode cannot read it yet, and it must NOT read it as complete.
+    if (zstd.decompress(alloc, frame.items[0..a.outProduced])) |buf2| {
+        alloc.free(buf2);
+        return error.TestExpectedError; // would mean `.flush` closed the frame
+    } else |_| {}
+
+    var b = try sc.compressStream(&buf, payload[11..], .end);
+    try frame.appendSlice(alloc, buf[0..b.outProduced]);
+    while (b.remaining != 0) {
+        const r = try sc.compressStream(&buf, &.{}, .end);
+        try frame.appendSlice(alloc, buf[0..r.outProduced]);
+        b = r;
+    }
+    const restored = try zstd.decompress(alloc, frame.items);
+    defer alloc.free(restored);
+    try testing.expectEqualSlices(u8, payload, restored);
+}
+
+test "StreamingCompressor checksum reserved before last block when output too short" {
+    const alloc = testing.allocator;
+    const zstd = @import("../zstd.zig");
+
+    // Measure where a frame header ends, using a `.flush` that emits only it.
+    var probe_sc = try StreamingCompressor.init(alloc, 3);
+    defer probe_sc.deinit();
+    var probe: [4096]u8 = undefined;
+    const probed = try probe_sc.compressStream(&probe, &.{}, .flush);
+    const header_len = probed.outProduced;
+    try testing.expect(header_len > 0);
+
+    var sc = try StreamingCompressor.init(alloc, 3);
+    defer sc.deinit();
+    sc.setChecksumFlag(true);
+    var frame = std.ArrayList(u8).empty;
+    defer frame.deinit(alloc);
+
+    // Output holds header + last block but not the checksum. The call must
+    // fail before writing anything, not emit a last block that cannot be
+    // completed in a later call.
+    const short_out = try alloc.alloc(u8, header_len + 3);
+    defer alloc.free(short_out);
+    try testing.expectError(error.DstSizeTooSmall, sc.compressStream(short_out, "", .end));
+    try testing.expect(!sc.headerWritten); // failed call left nothing recorded
+    try testing.expect(!sc.finished);
+
+    // Retry with room for checksum on the same compressor: full frame.
+    var full_out: [4096]u8 = undefined;
+    const r = try sc.compressStream(&full_out, "", .end);
+    try frame.appendSlice(alloc, full_out[0..r.outProduced]);
+    const restored = try zstd.decompress(alloc, frame.items);
+    defer alloc.free(restored);
+    try testing.expectEqual(@as(usize, 0), restored.len);
+}
+
+test "StreamingCompressor checksum end across cramped output emits last block only once" {
+    const alloc = testing.allocator;
+    var sc = try StreamingCompressor.init(alloc, 3);
+    defer sc.deinit();
+    sc.setChecksumFlag(true);
+    var frame = std.ArrayList(u8).empty;
+    defer frame.deinit(alloc);
+
+    var payload: [5000]u8 = undefined;
+    var prng = std.Random.DefaultPrng.init(77);
+    prng.random().bytes(&payload);
+
+    // Feed everything first with room, leaving a partial block at `.end`.
+    var buf: [131072]u8 = undefined;
+    const a = try sc.compressStream(&buf, &payload, .cont);
+    try frame.appendSlice(alloc, buf[0..a.outProduced]);
+
+    // `.end` called repeatedly; frame must decode exactly once.
+    var small: [8192]u8 = undefined;
+    while (true) {
+        const r = try sc.compressStream(&small, &.{}, .end);
+        try frame.appendSlice(alloc, small[0..r.outProduced]);
+        if (r.remaining == 0) break;
+    }
+    const restored = try @import("../zstd.zig").decompress(alloc, frame.items);
+    defer alloc.free(restored);
+    try testing.expectEqualSlices(u8, &payload, restored);
+}
+
+test "StreamingCompressor short output for the header returns DstSizeTooSmall" {
+    const alloc = testing.allocator;
+    var sc = try StreamingCompressor.init(alloc, 3);
+    defer sc.deinit();
+    var tiny: [1]u8 = undefined;
+    try testing.expectError(error.DstSizeTooSmall, sc.compressStream(&tiny, "x", .end));
+    // Nothing was written and no state was left claiming a header was written.
+    try testing.expect(!sc.headerWritten);
+    // A retry with a real buffer still produces a correct frame.
+    var buf: [4096]u8 = undefined;
+    const r = try sc.compressStream(&buf, &.{}, .end);
+    try testing.expect(r.outProduced > 0);
+}
+
+test "StreamingCompressor calls after end are rejected until reset" {
+    const alloc = testing.allocator;
+    var sc = try StreamingCompressor.init(alloc, 3);
+    defer sc.deinit();
+    var buf: [4096]u8 = undefined;
+    _ = try sc.compressStream(&buf, "x", .end);
+    try testing.expect(sc.finished);
+    try testing.expectError(error.StageWrong, sc.compressStream(&buf, "", .end));
+    try testing.expectError(error.StageWrong, sc.compressStream(&buf, "", .cont));
+    sc.reset();
+    _ = try sc.compressStream(&buf, "x", .end);
+}
+
 test "StreamingCompressor end with an output buffer that fills up keeps the frame open" {
     // Regression: a `.end` call whose output could not hold the remaining blocks
     // used to drop the unconsumed input, write the checksum and mark the frame

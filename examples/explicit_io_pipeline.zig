@@ -1,6 +1,6 @@
 //! Explicit std.Io Reader and Writer Pipeline Streaming Example.
 //!
-//! Demonstrates integrating native Zig Zstandard with Zig 0.17.0's explicit I/O
+//! Demonstrates integrating native Zig Zstandard with Zig 0.17.1's explicit I/O
 //! subsystem (`std.Io`):
 //! 1. In-memory fixed-buffer reading via `std.Io.Reader.fixed`.
 //! 2. Dynamic allocating writing via `std.Io.Writer.Allocating`.

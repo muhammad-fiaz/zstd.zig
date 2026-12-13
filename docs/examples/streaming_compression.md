@@ -1,6 +1,7 @@
 ---
 title: Streaming Compression
 description: Incremental streaming compression with StreamingCompressor and EndDirective.
+keywords: "streaming compression example, StreamingCompressor, CStream, EndDirective, incremental compression"
 ---
 
 # Streaming Compression
@@ -69,7 +70,7 @@ pub fn main() !void {
 
 ```text
 after 101 lines: 6 compressed bytes, 8989 still buffered
-frame finished across 1 final calls: 35600 -> 191 bytes
+frame finished across 1 final calls: 35600 -> 89 bytes
 Verified streaming compression
 ```
 

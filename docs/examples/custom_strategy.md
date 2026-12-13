@@ -1,6 +1,7 @@
 ---
 title: Custom Strategy
 description: Choosing match-finding strategies and comparing all nine native search engines.
+keywords: "compression strategy example, Strategy enum, match finder, parser selection, zstd strategy tuning"
 ---
 
 # Custom Strategy
@@ -120,17 +121,17 @@ pub fn main(init: std.process.Init) !void {
 input: 200000 bytes
 
 strategy     engine         size     ratio  vs best
-fast         table           935    0.47%    0.21%
-dfast        table           935    0.47%    0.21%
-greedy       chain           935    0.47%    0.21%
-lazy         chain           933    0.47%    0.00%
-lazy2        chain           933    0.47%    0.00%
-btlazy2      tree            933    0.47%    0.00%
-btopt        tree            933    0.47%    0.00%
-btultra      tree            933    0.47%    0.00%
-btultra2     tree            933    0.47%    0.00%
+fast         table           356    0.18%    0.85%
+dfast        table           356    0.18%    0.85%
+greedy       chain           356    0.18%    0.85%
+lazy         chain           355    0.18%    0.57%
+lazy2        chain           355    0.18%    0.57%
+btlazy2      tree            355    0.18%    0.57%
+btopt        tree            353    0.18%    0.00%
+btultra      tree            353    0.18%    0.00%
+btultra2     tree            353    0.18%    0.00%
 
-btopt through a reusable context: 933 bytes
+btopt through a reusable context: 352 bytes
 
 All strategies round tripped.
 ```

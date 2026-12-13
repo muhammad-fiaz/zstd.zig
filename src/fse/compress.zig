@@ -22,20 +22,18 @@ pub fn countFrequencies(counts: []u32, src: []const u8, max_symbol: usize) usize
 pub fn minTableLog(src_size: usize, max_symbol_value: usize) u8 {
     if (src_size <= 1) return min_table_log;
     const min_bits_src: u32 = std.math.log2_int(u32, @intCast(src_size)) + 1;
-    const min_bits_symbols: u32 = std.math.log2_int(u32, @intCast(max_symbol_value)) + 2;
+    const min_bits_symbols: u32 = std.math.log2_int(u32, @intCast(@max(max_symbol_value, 1))) + 2;
     const min_bits = @min(min_bits_src, min_bits_symbols);
     return @intCast(min_bits);
 }
 
 pub fn optimalTableLog(max_table_log_in: u8, src_size: usize, max_symbol_value: usize) u8 {
     if (src_size <= 1) return min_table_log;
-    const max_bits_src: u32 = if (src_size > 1) std.math.log2_int(u32, @intCast(src_size - 1)) -% 2 else 0;
+    const max_bits_src: u32 = std.math.log2_int(u32, @intCast(src_size - 1)) -% 2;
     var tableLog: u32 = if (max_table_log_in == 0) max_table_log else max_table_log_in;
-    if (max_bits_src < tableLog) tableLog = max_bits_src;
-    const min_bits = minTableLog(src_size, max_symbol_value);
-    if (min_bits > tableLog) tableLog = min_bits;
-    if (tableLog < min_table_log) tableLog = min_table_log;
-    if (tableLog > max_table_log) tableLog = max_table_log;
+    tableLog = @min(tableLog, max_bits_src);
+    tableLog = @max(tableLog, @as(u32, minTableLog(src_size, max_symbol_value)));
+    tableLog = std.math.clamp(tableLog, min_table_log, max_table_log);
     return @intCast(tableLog);
 }
 
@@ -235,7 +233,7 @@ pub fn writeNCount(dst: []u8, normalized: []const i16, max_symbol_value: usize, 
         var count: i32 = normalized[symbol];
         symbol += 1;
         const max_val: i32 = (2 * threshold - 1) - remaining;
-        remaining -= if (count < 0) -count else count;
+        remaining -= @intCast(@abs(count));
         count += 1;
         if (count >= threshold) {
             count += max_val;
@@ -266,9 +264,9 @@ pub fn writeNCount(dst: []u8, normalized: []const i16, max_symbol_value: usize, 
     if (bitCount > 0) {
         if (outPos + 2 <= dst.len) {
             std.mem.writeInt(u16, dst[outPos..][0..2], @truncate(bitStream), .little);
-            outPos += (bitCount + 7) / 8;
+            outPos += std.math.divCeil(u32, bitCount, 8) catch unreachable;
         } else {
-            const bytes = (bitCount + 7) / 8;
+            const bytes = std.math.divCeil(u32, bitCount, 8) catch unreachable;
             if (outPos + bytes > dst.len) return error.DstSizeTooSmall;
             var tmp: [4]u8 = undefined;
             std.mem.writeInt(u32, &tmp, bitStream, .little);

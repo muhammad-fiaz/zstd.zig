@@ -13,8 +13,13 @@
 const std = @import("std");
 const constants = @import("../common/constants.zig");
 
-/// Default cap on a reported match length. See SearchParams.maxMatchLength.
-pub const default_max_match_length: u32 = 1024;
+/// Default cap on a reported match length. A sequence encodes at most
+/// `ml_base[52] + (1 << 16) - 1` bytes; a block is at most 128 KiB, so this
+/// bound never truncates a match a single block could hold. Capping lower (the
+/// previous 1024) cost ratio on long repeats: the parser already advances past
+/// each match, so one long match is cheaper to emit than the many short ones
+/// that would replace it.
+pub const default_max_match_length: u32 = constants.ml_base[constants.max_ml] + (@as(u32, 1) << constants.ml_bits[constants.max_ml]) - 1;
 
 // Codes and tables
 
@@ -39,7 +44,7 @@ pub fn offsetCode(distance: u32) ?u8 {
     if (distance < 4) return null;
     const v: u64 = @as(u64, distance) + 3;
     if (v > (@as(u64, 1) << @intCast(constants.default_max_off + 1))) return null;
-    return @intCast(63 - @clz(v));
+    return @intCast(std.math.log2_int(u64, v));
 }
 
 /// A sequence as the bitstream wants it: literal length, match length, and the
@@ -67,7 +72,7 @@ pub const RepHistory = struct {
     /// Resolve an explicit distance to (code, extra) and rotate history.
     pub fn pushExplicit(self: *RepHistory, dist: u32) OffsetCode {
         const v: u64 = @as(u64, dist) + 3;
-        const code: u8 = @intCast(63 - @clz(v));
+        const code: u8 = @intCast(std.math.log2_int(u64, v));
         const extra: u32 = @intCast(v - (@as(u64, 1) << @intCast(code)));
         self.r[2] = self.r[1];
         self.r[1] = self.r[0];
@@ -256,31 +261,53 @@ pub const Match = struct {
     }
 };
 
+/// Counts matching bytes between `src[pos..]` and `src[pos - offset..]`,
+/// starting at `from`, stopping at `limit` or the first difference.
+///
+/// Eight bytes are compared per iteration and the first differing byte is found
+/// with a single `@ctz`, matching what the reference's `ZSTD_count` does. That
+/// matters for long matches: a byte-at-a-time loop made every million-byte
+/// repeat a million branches, which is what made the optimal parser quadratic
+/// once the match cap stopped truncating at 1 KiB.
+fn countMatch(src: []const u8, pos: usize, offset: usize, from: usize, limit: usize) usize {
+    var l = from;
+    while (l + 8 <= limit) : (l += 8) {
+        const a = std.mem.readInt(u64, src[pos + l ..][0..8], .little);
+        const b = std.mem.readInt(u64, src[pos + l - offset ..][0..8], .little);
+        const diff = a ^ b;
+        if (diff != 0) return l + (@as(usize, @ctz(diff)) >> 3);
+    }
+    while (l < limit and src[pos + l] == src[pos + l - offset]) : (l += 1) {}
+    return l;
+}
+
 /// Longest match at `pos` pointing `offset` bytes back, capped at `max_len`.
 ///
 /// The comparison stops as soon as it has seen more bytes than the best match
 /// found so far, which is what keeps a search's cost proportional to the match
-/// it ends up with rather than to the length of the input's longest repeat.
+/// it ends up with rather than to the length of the input's longest repeat. A
+/// candidate that reaches the cap is extended once to its exact length, since
+/// that length decides where the next sequence starts.
 pub fn matchLengthCapped(src: []const u8, pos: usize, offset: usize, max_len: usize, best: u32) u32 {
     if (offset == 0 or offset > pos) return 0;
+    const limit = @min(max_len, src.len - pos);
     const cap: usize = if (best == 0)
-        max_len
+        limit
     else
-        @min(max_len, @as(usize, @intCast(best)) + 1);
-    var l: usize = 0;
-    while (l < cap and src[pos + l] == src[pos + l - offset]) : (l += 1) {}
-    if (l < cap) return @intCast(l);
-    // The candidate reached the cap, so it is strictly better than `best` and
-    // the exact length decides where the next sequence starts.
-    return matchLength(src, pos, offset, max_len);
+        @min(limit, @as(usize, @intCast(best)) + 1);
+    var l = countMatch(src, pos, offset, 0, cap);
+    if (l < cap or cap == limit) return @intCast(l);
+    // `l == best + 1 > best`: this candidate wins and its exact length is what
+    // the parse needs, so continue from the bytes already proven equal.
+    l = countMatch(src, pos, offset, l, limit);
+    return @intCast(l);
 }
 
 /// Longest match at `pos` pointing `offset` bytes back, capped at `max_len`.
 pub fn matchLength(src: []const u8, pos: usize, offset: usize, max_len: usize) u32 {
     if (offset == 0 or offset > pos) return 0;
-    var l: usize = 0;
-    while (l < max_len and src[pos + l] == src[pos + l - offset]) : (l += 1) {}
-    return @intCast(l);
+    const limit = @min(max_len, src.len - pos);
+    return @intCast(countMatch(src, pos, offset, 0, limit));
 }
 
 /// Hash of four bytes, the unit every finder keys on.
@@ -378,6 +405,7 @@ pub const HashChain = struct {
     pub fn init(allocator: std.mem.Allocator, hashLog: u8, src_len: usize) !HashChain {
         const size = @as(usize, 1) << @intCast(hashLog);
         const head = try allocator.alloc(u32, size);
+        errdefer allocator.free(head);
         @memset(head, 0);
         const chain = try allocator.alloc(u32, src_len);
         @memset(chain, 0);
@@ -442,6 +470,7 @@ pub const BinaryTree = struct {
     pub fn init(allocator: std.mem.Allocator, hashLog: u8, src_len: usize) !BinaryTree {
         const size = @as(usize, 1) << @intCast(hashLog);
         const root = try allocator.alloc(u32, size);
+        errdefer allocator.free(root);
         @memset(root, 0);
         const links = try allocator.alloc(u32, @max(src_len, 1) * 2);
         @memset(links, 0);
@@ -1029,16 +1058,48 @@ fn parseOptimal(
     const best = try allocator.alloc(Match, src.len);
     defer allocator.free(best);
     @memset(best, .{});
+    const covered = try allocator.alloc(bool, src.len);
+    defer allocator.free(covered);
+    @memset(covered, false);
     const ceiling = if (params.maxMatchLength == 0) src.len else @min(src.len, @as(usize, @intCast(params.maxMatchLength)));
+    // A match at least this long is encoded directly instead of being priced
+    // through the dynamic program. The reference does the same with its
+    // `sufficient_len`: without it, a repetitive block rescans the same
+    // remaining bytes for each repeat offset at every position, which is
+    // quadratic once the match cap is large enough to reach the end of a block.
+    const sufficient: usize = @max(64, @min(@as(usize, params.targetLength), 4096));
 
     // Candidates for every position, gathered in one pass. The prefix goes in
     // first so a match reaching back into it is a candidate like any other.
+    // Positions inside a match long enough to be taken directly get no
+    // candidate of their own: the DP jumps over them, so searching there would
+    // only repeat the same long comparison. They are still inserted into the
+    // finder so positions after the match can reach back to them.
+    //
+    // The skip is only valid for matches that start inside the block. A match
+    // found in the prefix can reach across the block start, and taking it in
+    // the forward walk would emit a sequence beginning before the block, which
+    // the parse never does: marking the block `covered` there would leave the
+    // DP with literals for the whole block. Such a match is still recorded at
+    // its own (prefix) position, where it cannot affect the walk.
     var i: usize = 0;
     while (i + 4 <= start) : (i += 1) finder.insert(src, i);
-    while (i + 4 <= src.len) : (i += 1) {
+    while (i + 4 <= src.len) {
         const m = finder.find(src, i, params, max_dist);
-        if (m.length >= min_match and m.offset <= max_offset and (offsetCode(m.offset) != null or m.offset < 4)) best[i] = .{ .length = @min(m.length, @as(u32, @intCast(ceiling))), .offset = m.offset };
+        if (m.length >= min_match and m.offset <= max_offset and (offsetCode(m.offset) != null or m.offset < 4)) {
+            const len: u32 = @min(m.length, @as(u32, @intCast(ceiling)));
+            best[i] = .{ .length = len, .offset = m.offset };
+            if (i >= start and len >= sufficient) {
+                const end = @min(src.len, i + @as(usize, len));
+                @memset(covered[i..end], true);
+                var j = i;
+                while (j + 4 <= end) : (j += 1) finder.insert(src, j);
+                i = end;
+                continue;
+            }
+        }
         finder.insert(src, i);
+        i += 1;
     }
     // Long-distance matches join the same candidate set, so the dynamic program
     // can weigh them against literals and against the window-bounded matches.
@@ -1067,6 +1128,28 @@ fn parseOptimal(
     while (i > start) {
         i -= 1;
         var chosen = Opt{ .cost = opt[i + 1].cost + lit_cost, .match_len = 0, .dist = 0 };
+
+        // Inside a directly-encoded match only the literal price is needed:
+        // the forward walk never starts there unless an earlier sequence lands
+        // in the middle, and even then the cost is a valid upper bound.
+        if (covered[i] and best[i].length == 0) {
+            opt[i] = chosen;
+            continue;
+        }
+
+        // A sufficiently long match needs no pricing: it is cheaper than any
+        // sequence of literals or shorter matches that could replace it, and
+        // taking it here also lets the DP jump straight over the whole run.
+        const immediate = best[i];
+        if (immediate.length >= sufficient and immediate.offset <= max_offset) {
+            if (offsetCode(immediate.offset)) |code| {
+                const end = @min(src.len, i + immediate.length);
+                const c = opt[end].cost + prices.sequence(0, immediate.length, code);
+                opt[i] = .{ .cost = c, .match_len = @intCast(end - i), .dist = immediate.offset };
+                _ = sim.resolve(immediate.offset, 0);
+                continue;
+            }
+        }
 
         // Repeat offsets first: they are the cheapest sequences.
         inline for (0..3) |ri| {
@@ -1191,7 +1274,15 @@ fn clampLog(log: u8, low: u8, high: u8) u8 {
 /// and `lazy2` differ in how far they look, and everything from `btlazy2` up
 /// runs on the binary tree, with the higher ones adding the optimal parse.
 pub fn paramsForStrategy(strategy: constants.Strategy, level: i32) SearchParams {
-    const params = @import("parameters.zig").getParams(level, 0, 0);
+    return paramsForStrategySized(strategy, level, 0);
+}
+
+/// `paramsForStrategy` with the source size that selects the level table. The
+/// reference keeps separate parameter tables for tiny, small, medium and large
+/// inputs; passing zero here selects the large-input table, which is the same
+/// behaviour the reference has for an unknown size.
+pub fn paramsForStrategySized(strategy: constants.Strategy, level: i32, src_size: usize) SearchParams {
+    const params = @import("parameters.zig").getParams(level, src_size, 0);
     var out = SearchParams{};
     out.minMatch = if (params.minMatch == 0) 4 else params.minMatch;
     out.targetLength = params.targetLength;
