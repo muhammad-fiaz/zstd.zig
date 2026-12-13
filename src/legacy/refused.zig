@@ -1,4 +1,6 @@
-//! Recognition and rejection handlers for unsupported historic frame formats (v0.6 and v0.7).
+//! Recognition and rejection handlers for historic frame formats this build
+//! does not decode. Every v0.1-v0.7 format currently has a reader, so these
+//! handlers are the fallback the contract tests exercise if support regresses.
 
 const std = @import("std");
 const bits = @import("../common/bits.zig");

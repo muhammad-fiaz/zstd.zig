@@ -8,6 +8,8 @@ const block_mod = @import("../frame/block.zig");
 const checksum_mod = @import("../frame/checksum.zig");
 const block_decompress = @import("block.zig");
 const entropy_mod = @import("entropy.zig");
+const huffman_decompress = @import("../huffman/decompress.zig");
+const prepared_mod = @import("../dictionary/prepared.zig");
 const legacy_mod = @import("../legacy/decoder.zig");
 /// Upper bound on the decompressed size of every frame in `src`. Frames declaring
 /// their content size use it directly; otherwise the bound comes from walking
@@ -162,7 +164,22 @@ pub fn decompressIntoDict(allocator: std.mem.Allocator, dst: []u8, src: []const 
 /// `decompressIntoDict` with explicit safety limits, for callers that also want
 /// to name the dictionary the frame must have been compressed with.
 pub fn decompressIntoDictLimits(allocator: std.mem.Allocator, dst: []u8, src: []const u8, dict: []const u8, limits: Limits) errors.ZstdError!usize {
-    return decompressIntoLimits(allocator, dst, src, dict, limits);
+    return decompressIntoPreparedLimits(allocator, dst, src, dict, null, limits);
+}
+/// Like `decompressIntoDictLimits`, but also seeds the frame with the entropy
+/// tables a full dictionary carries. A frame compressed against such a
+/// dictionary may use repeat mode for its literals and sequences from the very
+/// first block, and its repeat offsets continue the dictionary's; without this
+/// state the frame is not decodable even though the content is present.
+pub fn decompressIntoDictPreparedLimits(
+    allocator: std.mem.Allocator,
+    dst: []u8,
+    src: []const u8,
+    dict: []const u8,
+    tables: ?*const prepared_mod.EntropyTables,
+    limits: Limits,
+) errors.ZstdError!usize {
+    return decompressIntoPreparedLimits(allocator, dst, src, dict, tables, limits);
 }
 /// The decoding core: every one-shot entry point funnels through here, so the
 /// window limit and the checksum policy are enforced in exactly one place.
@@ -171,6 +188,17 @@ pub fn decompressIntoLimits(
     dst: []u8,
     src: []const u8,
     dict: []const u8,
+    limits: Limits,
+) errors.ZstdError!usize {
+    return decompressIntoPreparedLimits(allocator, dst, src, dict, null, limits);
+}
+
+fn decompressIntoPreparedLimits(
+    allocator: std.mem.Allocator,
+    dst: []u8,
+    src: []const u8,
+    dict: []const u8,
+    dict_tables: ?*const prepared_mod.EntropyTables,
     limits: Limits,
 ) errors.ZstdError!usize {
     var srcPos: usize = 0;
@@ -210,6 +238,20 @@ pub fn decompressIntoLimits(
         var frameSrcPos = srcPos + fh.headerSize;
         const frameStartDst = dstPos;
         entropyState.resetFrame(); // frames are independent
+        if (dict_tables) |tables| {
+            // A full dictionary seeds a frame's entropy: the first block may use
+            // its Huffman and FSE tables in repeat mode, and its repeat offsets
+            // continue from the dictionary's.
+            const reps = tables.repeats;
+            const literals: ?*const huffman_decompress.HuffDecoder = if (tables.literals) |*h| h else null;
+            try entropyState.seedDictionary(
+                literals,
+                &tables.offsets.table,
+                &tables.match_lengths.table,
+                &tables.literal_lengths.table,
+                .{ reps.r0, reps.r1, reps.r2 },
+            );
+        }
         var checksumState = checksum_mod.ChecksumState.init();
         var last = false;
         while (!last) {
@@ -341,7 +383,7 @@ fn decompressWithOptionsAndLimit(
     errdefer allocator.free(out);
     // A frame that names a dictionary is only decodable with that same
     // dictionary, so the id has to travel with the content.
-    const n = try decompressIntoDictLimits(allocator, out, src, dict.content(), .{
+    const n = try decompressIntoDictPreparedLimits(allocator, out, src, dict.content(), dict.entropyTables(), .{
         .maxWindowSize = limit,
         .dictId = dict.dictId(),
     });

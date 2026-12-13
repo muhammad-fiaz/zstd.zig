@@ -291,9 +291,9 @@ test "all historic versions are sized by every legacy entry point" {
 // The per-version entry points
 //
 // Every version file exposes the same two functions with the same contract, so
-// they are checked through one table rather than six near-identical blocks. A
-// version's file states only its magic; behaviour lives in `refused.zig` for the
-// six not yet decoded and in `v01.zig` for the one that is.
+// they are checked through one table rather than seven near-identical blocks. A
+// version's file states only its magic; the shared readers in `v02.zig` (and
+// `v01.zig` for the oldest layout) carry the behaviour.
 
 test "each version file states the magic its real frame carries" {
     // A version module whose magic disagrees with the captured frame would still

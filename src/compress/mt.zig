@@ -345,7 +345,7 @@ pub const MTCompressor = struct {
 
             const window_log: u8 = @intCast(std.math.log2_int(usize, plan.history_limit));
 
-            const rlog: u8 = 9 - overlapLogDefault(self.options.strategy);
+            const rlog: u8 = 9 - overlapLogDefault(self.options.effectiveStrategy(0));
 
             const base: u8 = if (plan.ldm.enabled)
                 @min(window_log, @as(u8, @intCast(std.math.log2_int(usize, job_size))) -| 2)

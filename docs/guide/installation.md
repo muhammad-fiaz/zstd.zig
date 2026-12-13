@@ -1,6 +1,7 @@
 ---
 title: Installation
 description: How to install and set up zstd.zig in your Zig project.
+keywords: "install zstd.zig, zig fetch, build.zig.zon, zig 0.17.1, zig dependency setup, package installation"
 ---
 
 > **Spec conformance:** zstd.zig implements the [Zstandard 1.6.0 specification](https://github.com/facebook/zstd/blob/dev/doc/zstd_compression_format.md) natively in Zig - every algorithm, frame element, and default table in this document follows that version.
@@ -10,35 +11,35 @@ description: How to install and set up zstd.zig in your Zig project.
 
 ## Requirements
 
-- **Zig 0.17.0** (required) - download from [ziglang.org](https://ziglang.org/download/)
+- **Zig 0.17.1** (required) - download from [ziglang.org](https://ziglang.org/download/)
 - No external dependencies required - pure Zig implementation
 - Supported OS: Windows 10+, Linux, macOS
 - Supported architectures: x86_64, aarch64, x86
 
 ::: warning Version Requirement
-This library targets the new **Zig 0.17.0** release and standard library APIs (`std.Io`, language builtins, etc.). **Zig 0.16.0 is not supported** in this release (`v0.0.5+`). If your project is still on Zig 0.16.0, please use library version **0.0.3** (the previous stable release).
+This library targets the new **Zig 0.17.1** release and standard library APIs (`std.Io`, language builtins, etc.). **Zig 0.16.0 is not supported** in this release (`v0.0.6+`). If your project is still on Zig 0.16.0, please use library version **0.0.3** (the previous stable release).
 :::
 
 ## Setup
 
-### Method 1: Zig Fetch (Recommended) - Latest Release (Zig 0.17.0)
+### Method 1: Zig Fetch (Recommended) - Latest Release (Zig 0.17.1)
 
 ```bash
-zig fetch --save https://github.com/muhammad-fiaz/zstd.zig/archive/refs/tags/0.0.5.tar.gz
+zig fetch --save https://github.com/muhammad-fiaz/zstd.zig/archive/refs/tags/0.0.6.tar.gz
 ```
 
-This corresponds to `build.zig.zon` version `0.0.5`:
+This corresponds to `build.zig.zon` version `0.0.6`:
 
 ```zig
 .{
     .name = .zstd,
-    .version = "0.0.5",
-    .minimum_zig_version = "0.17.0",
+    .version = "0.0.6",
+    .minimum_zig_version = "0.17.1",
     // ...
 }
 ```
 
-> **On Zig 0.16?** Zig 0.16.0 is not supported in `v0.0.5+`. Fetch the previous stable release instead:
+> **On Zig 0.16?** Zig 0.16.0 is not supported in `v0.0.6+`. Fetch the previous stable release instead:
 >
 > ```bash
 > zig fetch --save https://github.com/muhammad-fiaz/zstd.zig/archive/refs/tags/0.0.3.tar.gz
@@ -59,7 +60,7 @@ Add the dependency to your `build.zig.zon`:
 ```zig
 .dependencies = .{
     .zstd = .{
-        .url = "https://github.com/muhammad-fiaz/zstd.zig/archive/refs/tags/0.0.5.tar.gz",
+        .url = "https://github.com/muhammad-fiaz/zstd.zig/archive/refs/tags/0.0.6.tar.gz",
         .hash = "...", // Run `zig fetch --save <url>` to generate the hash.
     },
 },

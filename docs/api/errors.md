@@ -1,6 +1,7 @@
 ---
 title: Errors
-description: Error types and error handling for zstd.zig.
+description: The complete ZstdError set, errorToString names, and how zstd.zig reports corrupt or truncated input.
+keywords: "ZstdError, error handling, errorToString, corruption errors, zstd error set"
 ---
 
 > **Spec conformance:** zstd.zig implements the [Zstandard 1.6.0 specification](https://github.com/facebook/zstd/blob/dev/doc/zstd_compression_format.md) natively in Zig - every algorithm, frame element, and default table in this document follows that version.
@@ -28,6 +29,7 @@ pub const ZstdError = error{
     WorkspaceTooSmall,
     DstSizeTooSmall,
     SrcSizeWrong,
+    SrcSizeTooLarge,
     DstBufferNull,
     NoForwardProgressDestFull,
     NoForwardProgressInputEmpty,
@@ -46,6 +48,7 @@ pub const ZstdError = error{
     InvalidHuffmanTable,
     InvalidSequence,
     InvalidOffset,
+    OffsetTooLarge,
     ContentSizeMismatch,
     AllocationFailure,
     GenericError,

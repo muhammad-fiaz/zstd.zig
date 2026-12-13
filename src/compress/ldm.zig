@@ -201,8 +201,10 @@ pub const Ldm = struct {
         const table_len = @as(usize, 1) << @intCast(params.hashLog);
         const bucket_count = @as(usize, 1) << @intCast(params.hashLog - bucket_size_log);
         const table = try allocator.alloc(Entry, table_len);
+        errdefer allocator.free(table);
         @memset(table, .{ .offset = 0, .checksum = 0 });
         const bucket_offsets = try allocator.alloc(u8, bucket_count);
+        errdefer allocator.free(bucket_offsets);
         @memset(bucket_offsets, 0);
         var self = Ldm{
             .params = params,

@@ -222,7 +222,7 @@ pub fn decompressLiterals(allocator: std.mem.Allocator, dst: []u8, src: []const 
     // The format decodes 16 bytes per round, one from each stream in turn, while the
     // output still has room for a full round plus the tail. The tail finishes from
     // the first stream alone, which is why that stream is the longest.
-    const olimit = if (dst.len < 15) dst.len else dst.len - 15;
+    const olimit = dst.len -| 15;
     var op: usize = 0;
     var status = d2.reload();
     while (status != .completed and status != .overflow and op < olimit) {

@@ -1,6 +1,7 @@
 ---
 title: Decompression
 description: Decompress data with zstd.zig and inspect frame metadata.
+keywords: "zstd decompression guide, decompress data in zig, frame inspection, content size, window limit"
 ---
 
 # Decompression
@@ -55,18 +56,26 @@ const frame_size = try zstd.findFrameCompressedSize(allocator, compressed); // e
 
 ## DecompressionOptions
 
-`DecompressionOptions` is defined:
+`DecompressionOptions` carries the safety window limit, checksum policy, and an
+optional dictionary:
 
 ```zig
 pub const DecompressionOptions = struct {
     maxWindowSize: usize = 1 << 27,
     forceIgnoreChecksum: bool = false,
+    dictionary: ?*const Dictionary = null,
+    requireDictionaryMatch: bool = false,
 };
 ```
 
-It is used by lower-level context configuration (currently `DecompressionContext` stores `maxWindowSize` directly). Top-level `zstd.decompress` does not take options - configure via context:
+Pass it to `zstd.decompressWithOptions`, or configure a context directly:
 
 ```zig
+const decompressed = try zstd.decompressWithOptions(allocator, compressed, .{
+    .maxWindowSize = 1 << 27,
+});
+defer allocator.free(decompressed);
+
 var dctx = zstd.DecompressionContext.init(allocator);
 defer dctx.deinit();
 dctx.setMaxWindowSize(1 << 27);
@@ -74,8 +83,10 @@ dctx.setMaxWindowSize(1 << 27);
 
 | Field | Type | Default | Description |
 |-------|------|---------|-------------|
-| `maxWindowSize` | `usize` | `1 << 27` (128 MB) | Maximum allowed window size for safety |
-| `forceIgnoreChecksum` | `bool` | `false` | Skip checksum verification if set |
+| `maxWindowSize` | `usize` | `1 << 27` (128 MiB) | Maximum allowed window size for safety |
+| `forceIgnoreChecksum` | `bool` | `false` | Skip XXH64 checksum verification if set |
+| `dictionary` | `?*const Dictionary` | `null` | Dictionary whose content precedes each frame |
+| `requireDictionaryMatch` | `bool` | `false` | Reject frames built for a different dictionary |
 
 
 ## Reusable DecompressionContext
@@ -106,6 +117,7 @@ const n = try dctx.decompress(&out, compressed);
 | `decompress` | `decompress(self: *DecompressionContext, dst: []u8, src: []const u8) !usize` | Decompress into buffer |
 | `decompressAlloc` | `decompressAlloc(self: *DecompressionContext, src: []const u8) anyerror![]u8` | Decompress with allocator |
 | `setMaxWindowSize` | `setMaxWindowSize(self: *DecompressionContext, size: usize) void` | Set window size limit |
+| `setDictionary` | `setDictionary(self: *DecompressionContext, dict: ?*const Dictionary) void` | Attach or clear a dictionary |
 | `reset` | `reset(self: *DecompressionContext) void` | Reset internal stream state |
 
 
@@ -200,7 +212,7 @@ const m = try zstd.readSkippableFrame(&out, buf[0..n]);
 ```
 
 ```zig
-pub fn writeSkippableFrame(dst: []u8, data: []const u8, magic_variant: u32) usize
+pub fn writeSkippableFrame(dst: []u8, data: []const u8, magicVariant: u32) usize
 pub fn readSkippableFrame(dst: []u8, src: []const u8) ZstdError!usize
 ```
 

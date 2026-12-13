@@ -1,6 +1,7 @@
 ---
 title: Dictionaries
 description: Use dictionary compression for better ratios on similar data.
+keywords: "zstd dictionary guide, dictionary compression, shared history, prepared dictionary, dictionary training"
 ---
 
 > **Spec conformance:** zstd.zig implements the [Zstandard 1.6.0 specification](https://github.com/facebook/zstd/blob/dev/doc/zstd_compression_format.md) natively in Zig - every algorithm, frame element, and default table in this document follows that version.
@@ -17,12 +18,15 @@ Dictionary compression achieves significantly better compression ratios when com
 ```zig
 pub const Dictionary = struct {
     data: []u8, // includes 8-byte header (magic + dictId)
-    dictId: u32,
+    id: u32,
     allocator: std.mem.Allocator,
+    content_offset: usize = 0,
+    entropy: ?EntropyTables = null,
 
     pub fn deinit(self: *Dictionary) void
     pub fn dictId(self: *const Dictionary) u32
     pub fn content(self: *const Dictionary) []const u8 // raw content without header
+    pub fn entropyTables(self: *const Dictionary) ?*const EntropyTables
 };
 ```
 
@@ -48,20 +52,26 @@ defer loaded.deinit();
 std.debug.assert(loaded.dictId() == dict.dictId());
 ```
 
-### Compressing with a Dictionary ID
+### Compressing with a Dictionary
 
-Dictionary-aware compression currently stores the `dictId` in the frame header via `CompressionOptions`:
+Pass the dictionary in `CompressionOptions`; the encoder may match back into
+its content and records its ID in the frame header:
 
 ```zig
-const opts = zstd.CompressionOptions{ .dictId = dict.dictId() };
-const compressed = try zstd.compressWithOptions(allocator, data, opts);
+const compressed = try zstd.compressWithOptions(allocator, data, .{
+    .level = 9,
+    .dictionary = &dict,
+});
 defer allocator.free(compressed);
 
 // Verify via header
 const hdr = try zstd.getFrameHeader(compressed);
 std.debug.assert(hdr.dictId == dict.dictId());
 
-const decompressed = try zstd.decompress(allocator, compressed);
+// Decoding needs the same dictionary.
+const decompressed = try zstd.decompressWithOptions(allocator, compressed, .{
+    .dictionary = &dict,
+});
 defer allocator.free(decompressed);
 ```
 

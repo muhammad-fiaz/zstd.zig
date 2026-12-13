@@ -1,6 +1,7 @@
 ---
 title: StreamingDecompressor
 description: Chunk-based streaming decompression for large data.
+keywords: "StreamingDecompressor, DStream, incremental decompression, backpressure, zstd streaming decoder"
 ---
 
 > **Spec conformance:** zstd.zig implements the [Zstandard 1.6.0 specification](https://github.com/facebook/zstd/blob/dev/doc/zstd_compression_format.md) natively in Zig - every algorithm, frame element, and default table in this document follows that version.
@@ -61,12 +62,15 @@ pub fn decompressStream(self: *StreamingDecompressor, out: []u8, in_data: []cons
 var out: [1 << 16]u8 = undefined;
 var out_pos: usize = 0;
 var in_pos: usize = 0;
-while (in_pos < compressed.len) {
-    const chunk = compressed[in_pos..@min(in_pos + 64, compressed.len)];
+while (true) {
+    const chunk = if (in_pos < compressed.len)
+        compressed[in_pos..@min(in_pos + 64, compressed.len)]
+    else
+        compressed[compressed.len..];
     const res = try dstream.decompressStream(out[out_pos..], chunk);
     in_pos += res.inConsumed; // equals chunk.len
     out_pos += res.outProduced;
-    if (!res.needsMore) break;
+    if (res.outProduced == 0 and in_pos >= compressed.len) break;
 }
 ```
 
@@ -91,11 +95,15 @@ var out: [1 << 16]u8 = undefined;
 var out_pos: usize = 0;
 var in_pos: usize = 0;
 const chunk_size: usize = 64;
-while (in_pos < compressed.len) {
-    const chunk = compressed[in_pos..@min(in_pos + chunk_size, compressed.len)];
+while (true) {
+    const chunk = if (in_pos < compressed.len)
+        compressed[in_pos..@min(in_pos + chunk_size, compressed.len)]
+    else
+        compressed[compressed.len..];
     const res = try dstream.decompressStream(out[out_pos..], chunk);
     in_pos += res.inConsumed;
     out_pos += res.outProduced;
+    if (res.outProduced == 0 and in_pos >= compressed.len) break;
 }
 std.debug.assert(std.mem.eql(u8, original, out[0..out_pos]));
 ```

@@ -42,6 +42,22 @@ pub fn isLegacy(src: []const u8) bool {
     return legacyVersion(src) != null;
 }
 
+/// What a historic frame's header says about itself.
+pub const Format = struct {
+    /// Numeric major version, 1 through 7.
+    version: u8,
+    /// Whether this library has a reader for that version.
+    supported: bool,
+};
+
+/// Describe the historic frame at the start of `src`, or null when it is not
+/// one. Detection is independent of support: a recognised-but-undecodable
+/// version still reports its `version` with `supported = false`.
+pub fn detect(src: []const u8) ?Format {
+    const version = legacyVersion(src) orelse return null;
+    return .{ .version = version, .supported = supportsDecode(version) };
+}
+
 /// Whether `version` has a reader here, as opposed to being recognised and
 /// refused. All seven pre-1.0 magics are recognised regardless, so "is this a
 /// historic frame" and "can this be decoded" are separate questions.
@@ -100,4 +116,21 @@ test "v01 is not confused with the versions around it" {
     // 0xFD2FB521 is not a magic any encoder ever wrote; a detector that accepts
     // it is guessing.
     try testing.expectEqual(@as(?u8, null), legacyVersion(&[_]u8{ 0x21, 0xB5, 0x2F, 0xFD }));
+}
+
+test "detect reports the version and whether it decodes" {
+    for ([_][]const u8{
+        &golden.frame_v01, &golden.frame_v02, &golden.frame_v03, &golden.frame_v04,
+        &golden.frame_v05, &golden.frame_v06, &golden.frame_v07,
+    }, 1..) |frame, expected| {
+        const format = detect(frame).?;
+        try testing.expectEqual(@as(u8, @intCast(expected)), format.version);
+        try testing.expectEqual(supportsDecode(format.version), format.supported);
+    }
+}
+
+test "detect is null when legacyVersion is" {
+    try testing.expect(detect(&[_]u8{ 0x28, 0xB5, 0x2F, 0xFD }) == null);
+    try testing.expect(detect(&[_]u8{ 0x50, 0x2A, 0x4D, 0x18 }) == null);
+    try testing.expect(detect(&[_]u8{ 0x1E, 0xB5, 0x2F }) == null);
 }

@@ -117,7 +117,7 @@ fn readBody(
         count -= 1; // extra accuracy: -1 encodes "less than one", 0 encodes "zero"
         // Both a real count and the -1 "less than one" marker consume one unit
         // of the table, so the absolute value is what shrinks `remaining`.
-        remaining -= if (count < 0) -count else count;
+        remaining -= @intCast(@abs(count));
         if (charNum < normalized.len) normalized[charNum] = @intCast(count);
         charNum += 1;
         previous0 = count == 0;

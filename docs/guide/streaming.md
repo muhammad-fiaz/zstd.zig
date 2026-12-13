@@ -1,6 +1,7 @@
 ---
 title: Streaming
 description: Process large data with chunk-based streaming compression and decompression.
+keywords: "zstream streaming, chunked compression, streaming decompression, EndDirective, backpressure, incremental zstd"
 ---
 
 > **Spec conformance:** zstd.zig implements the [Zstandard 1.6.0 specification](https://github.com/facebook/zstd/blob/dev/doc/zstd_compression_format.md) natively in Zig - every algorithm, frame element, and default table in this document follows that version.
@@ -63,7 +64,7 @@ pub const EndDirective = enum { cont, flush, end };
 
 | Directive | Description |
 |-----------|-------------|
-| `.cont` | Keep stream open, buffer input |
+| `.cont` | Keep stream open, emit full blocks, buffer a partial block |
 | `.flush` | Flush buffered data as block(s) |
 | `.end` | Finalize stream, write checksum if enabled |
 
@@ -103,13 +104,17 @@ var out: [1 << 16]u8 = undefined;
 var out_pos: usize = 0;
 var in_pos: usize = 0;
 const chunk_size: usize = 64;
-while (in_pos < compressed.len) {
-    const chunk = compressed[in_pos..@min(in_pos + chunk_size, compressed.len)];
+while (true) {
+    const chunk = if (in_pos < compressed.len)
+        compressed[in_pos..@min(in_pos + chunk_size, compressed.len)]
+    else
+        compressed[compressed.len..];
     const res = try decomp.decompressStream(out[out_pos..], chunk);
     // res = { inConsumed, outProduced, needsMore }
     in_pos += res.inConsumed; // equals chunk.len in current impl
     out_pos += res.outProduced;
-    if (!res.needsMore) break;
+    // Keep asking with no new input while bytes are still buffered.
+    if (res.outProduced == 0 and in_pos >= compressed.len) break;
 }
 ```
 
@@ -162,11 +167,15 @@ var d_buf: [4096]u8 = undefined;
 var d_pos: usize = 0;
 var i: usize = 0;
 const chunk_sz: usize = 8;
-while (i < compressed.len) {
-    const chunk = compressed[i..@min(i + chunk_sz, compressed.len)];
+while (true) {
+    const chunk = if (i < compressed.len)
+        compressed[i..@min(i + chunk_sz, compressed.len)]
+    else
+        compressed[compressed.len..];
     const res = try dstream.decompressStream(d_buf[d_pos..], chunk);
     i += res.inConsumed;
     d_pos += res.outProduced;
+    if (res.outProduced == 0 and i >= compressed.len) break;
 }
 std.debug.print("{s}\n", .{d_buf[0..d_pos]}); // "Hello, World!"
 ```

@@ -1,5 +1,5 @@
 //! Compressed-block encoder: LZ77 match finding + literal section +
-//! predefined-FSE sequence bitstream.
+//! predefined or block-trained FSE sequence tables.
 //!
 //! Sequence bitstream: encoder states are initialised from the last
 //! sequence, symbols are emitted back-to-front (offset, match length,
@@ -11,6 +11,7 @@ const errors = @import("../common/errors.zig");
 const constants = @import("../common/constants.zig");
 const frame_block = @import("../frame/block.zig");
 const fse_ctable = @import("../fse/ctable.zig");
+const fse_compress = @import("../fse/compress.zig");
 const bitstream_mod = @import("../common/bitstream.zig");
 const huff = @import("../huffman/compress.zig");
 const search = @import("search.zig");
@@ -112,7 +113,7 @@ pub fn compressBlockWith(
     prefix: []const u8,
     window: ?*BlockWindow,
 ) errors.ZstdError!usize {
-    return compressBlockWithConfig(allocator, dst, src, is_last, entropy, search_config, long_matches, prefix, window, std.math.maxInt(u32));
+    return compressBlockWithConfig(allocator, dst, src, is_last, entropy, search_config, long_matches, prefix, window, null, null, std.math.maxInt(u32));
 }
 
 fn compressBlockWithConfig(
@@ -125,6 +126,8 @@ fn compressBlockWithConfig(
     long_matches: ?[]const search.LongMatch,
     prefix: []const u8,
     window: ?*BlockWindow,
+    match_src_override: ?[]const u8,
+    start_override: ?usize,
     max_offset: u32,
 ) errors.ZstdError!usize {
     if (src.len == 0) {
@@ -148,7 +151,12 @@ fn compressBlockWithConfig(
     defer scratch.deinit(allocator);
     var search_src: []const u8 = src;
     var start: usize = 0;
-    if (prefix.len > 0) {
+    if (match_src_override) |match_src| {
+        // The caller laid history and block contiguously already; searching it
+        // in place spares copying the whole accumulated prefix for each block.
+        search_src = match_src;
+        start = start_override.?;
+    } else if (prefix.len > 0) {
         const target = window orelse &scratch;
         const prepared = target.prepare(allocator, prefix, src) catch
             return rawFallback(dst, src, is_last);
@@ -174,8 +182,8 @@ fn compressBlockWithConfig(
     // at under eight bytes per sequence. `dst` only has to hold the *result*, so a
     // workspace bound larger than the output is no reason to fall back to raw.
     const nb_seq_size: usize = if (found.seqs.len < 128) 1 else if (found.seqs.len < 0x7F00) 2 else 3;
-    const bitstream_bound = @min(src.len / 2, search.max_sequences * 8) + 64;
-    const workspace_bound = found.literals.len + 5 + nb_seq_size + 1 + bitstream_bound;
+    const bitstream_bound: usize = @min(src.len / 2, @as(usize, search.max_sequences) * 8) + 64;
+    const workspace_bound = found.literals.len + 5 + nb_seq_size + 1 + 2 * (bitstream_bound + 3 * 256);
     // A raw block is the fallback, so its size is the real requirement on `dst`.
     if (dst.len < src.len + 3) return error.DstSizeTooSmall;
 
@@ -206,19 +214,30 @@ fn compressBlockWithConfig(
         body.append(allocator, @truncate(b >> 8)) catch return rawFallback(dst, src, is_last);
     }
 
-    // Symbol modes: all predefined.
-    body.append(allocator, 0x00) catch return rawFallback(dst, src, is_last);
-
-    // Bitstream.
-    // The sequence bitstream, written into scratch. Its bound is the same one the
-    // workspace reservation used, so a growing body here would mean the bound is
-    // wrong rather than that the block should be truncated.
+    // Sequence section. Both table choices are encoded and the shorter one is
+    // kept: the predefined tables cost a fixed (often high) number of bits per
+    // symbol but no header, while tables built from this block's own symbol
+    // frequencies pay a compact header and much less per symbol. Small blocks
+    // and skewed ones each favour a different side, so measuring beats guessing.
+    //
+    // Both candidates are written into the body's own capacity, one after the
+    // other, so comparing them costs no allocation; the loser is overwritten by
+    // moving the winner to the front.
+    const seq_bound = bitstream_bound + 3 * 256;
     const bs_start = body.items.len;
-    body.resize(allocator, bs_start + bitstream_bound) catch return rawFallback(dst, src, is_last);
-    const bs_len = encodeSequencesPredefinedInto(allocator, body.items[bs_start..], found.seqs) catch
-        return rawFallback(dst, src, is_last);
+    body.resize(allocator, bs_start + 2 * seq_bound) catch return rawFallback(dst, src, is_last);
+    const region = body.items[bs_start .. bs_start + 2 * seq_bound];
 
-    body.shrinkRetainingCapacity(bs_start + bs_len);
+    region[0] = 0; // all three tables predefined
+    const predefined_len = 1 + (encodeSequencesPredefinedInto(allocator, region[1..seq_bound], found.seqs) catch
+        return rawFallback(dst, src, is_last));
+    const chosen: []const u8 = if (encodeCompressedSequencesInto(allocator, region[seq_bound..], found.seqs) catch null) |len|
+        (if (len < predefined_len) region[seq_bound..][0..len] else region[0..predefined_len])
+    else
+        region[0..predefined_len];
+    if (chosen.ptr != region.ptr) std.mem.copyForwards(u8, region[0..chosen.len], chosen);
+    body.shrinkRetainingCapacity(bs_start + chosen.len);
+
     const c_len = body.items.len;
     if (c_len >= src.len or dst.len < 3 + c_len) return rawFallback(dst, src, is_last);
     // A compressed block is emitted: commit the repeat history so the next
@@ -271,18 +290,209 @@ const PredefinedTables = struct {
     }
 };
 
+/// Storage for one table built from a block's own symbol frequencies. Sized for
+/// the largest table the sequence encoders use (log 9, match-length alphabet),
+/// so building the three dynamic tables needs no allocation.
+const DynamicTableStore = struct {
+    next_state: [1 << fse_compress.max_table_log]u16 = undefined,
+    symbol_tt: [constants.max_ml + 1]fse_ctable.SymbolTT = undefined,
+    cell_symbol: [(1 << fse_compress.max_table_log) + fse_ctable.spread_slack]u16 = undefined,
+};
+
+fn buildDynamicTable(
+    store: *DynamicTableStore,
+    norm: []const i16,
+    max_symbol: usize,
+    table_log: u8,
+) errors.ZstdError!fse_ctable.CTable {
+    const size: usize = @as(usize, 1) << @intCast(table_log);
+    const next_state = store.next_state[0..size];
+    const symbol_tt = store.symbol_tt[0 .. max_symbol + 1];
+    const cells = store.cell_symbol[0 .. size + fse_ctable.spread_slack];
+    try fse_ctable.fillCTable(next_state, symbol_tt, cells, norm, max_symbol, table_log);
+    return .{ .log = table_log, .maxSymbol = max_symbol, .nextState = next_state, .symbolTt = symbol_tt };
+}
+
+const RleTableStore = struct {
+    next_state: [1]u16 = .{0},
+    symbol_tt: [constants.max_ml + 1]fse_ctable.SymbolTT = @splat(.{ .deltaNbBits = 0, .deltaFindState = 0 }),
+};
+
+fn buildRleTable(store: *RleTableStore, symbol: usize) fse_ctable.CTable {
+    store.next_state[0] = 0;
+    store.symbol_tt[symbol] = .{ .deltaNbBits = 0, .deltaFindState = 0 };
+    return .{
+        .log = 0,
+        .maxSymbol = symbol,
+        .nextState = store.next_state[0..],
+        .symbolTt = store.symbol_tt[0 .. symbol + 1],
+    };
+}
+
 fn encodeSequencesPredefinedInto(alloc: std.mem.Allocator, out: []u8, seqs: []const Seq) errors.ZstdError!usize {
     if (seqs.len == 0) return error.SrcSizeWrong;
     var tables = PredefinedTables{};
     const ct = try tables.build();
-    const ll_ct = ct.ll;
-    const ml_ct = ct.ml;
-    const of_ct = ct.of;
+    return encodeSequencesWithTables(alloc, out, seqs, &ct.ll, &ct.ml, &ct.of);
+}
 
-    // One buffer for both code arrays, so a block costs a single allocation
-    // rather than two, and one that is exactly as large as it needs to be.
-    const codes = try alloc.alloc(u8, 2 * seqs.len);
-    defer alloc.free(codes);
+/// Encodes `seqs` using per-column `set_rle` or tables built from the sequence
+/// symbol frequencies (`set_compressed`): a mode byte, then per selected table
+/// its RLE symbol or normalized-count header (literal lengths, offsets, match
+/// lengths, in the order the decoder reads them), then the bitstream. Returns
+/// null when a table cannot be built, which is the signal to keep the predefined
+/// tables instead.
+fn encodeCompressedSequencesInto(alloc: std.mem.Allocator, out: []u8, seqs: []const Seq) errors.ZstdError!?usize {
+    if (seqs.len < 4) return null;
+    const n = seqs.len;
+
+    var ll_counts: [constants.max_ll + 1]u32 = @splat(0);
+    var ml_counts: [constants.max_ml + 1]u32 = @splat(0);
+    var of_counts: [constants.max_off + 1]u32 = @splat(0);
+    var max_ll_code: usize = 0;
+    var max_ml_code: usize = 0;
+    var max_of_code: usize = 0;
+    for (seqs) |sq| {
+        const llc = llCode(sq.litLen);
+        const mlc = mlCode(sq.matchLen);
+        if (sq.offCode > constants.max_off) return null;
+        ll_counts[llc] += 1;
+        ml_counts[mlc] += 1;
+        of_counts[sq.offCode] += 1;
+        max_ll_code = @max(max_ll_code, llc);
+        max_ml_code = @max(max_ml_code, mlc);
+        max_of_code = @max(max_of_code, sq.offCode);
+    }
+
+    const last_ll_code: usize = llCode(seqs[n - 1].litLen);
+    const last_ml_code: usize = mlCode(seqs[n - 1].matchLen);
+    const last_of_code: usize = seqs[n - 1].offCode;
+    const ll_rle = ll_counts[last_ll_code] == n;
+    const ml_rle = ml_counts[last_ml_code] == n;
+    const of_rle = of_counts[last_of_code] == n;
+
+    // For `set_compressed`, FSE initializes encoder state with the first symbol
+    // emitted in reverse streaming order. Remove one occurrence of it before
+    // normalizing the remaining `n - 1`; the initial state contributes it back.
+    var n_ll = n;
+    var n_ml = n;
+    var n_of = n;
+    if (!ll_rle) {
+        if (ll_counts[last_ll_code] > 1) {
+            ll_counts[last_ll_code] -= 1;
+            n_ll -= 1;
+        }
+    }
+    if (!ml_rle) {
+        if (ml_counts[last_ml_code] > 1) {
+            ml_counts[last_ml_code] -= 1;
+            n_ml -= 1;
+        }
+    }
+    if (!of_rle) {
+        if (of_counts[last_of_code] > 1) {
+            of_counts[last_of_code] -= 1;
+            n_of -= 1;
+        }
+    }
+
+    var ll_norm: [constants.max_ll + 1]i16 = @splat(0);
+    var ml_norm: [constants.max_ml + 1]i16 = @splat(0);
+    var of_norm: [constants.max_off + 1]i16 = @splat(0);
+
+    var ll_actual: u8 = fse_compress.min_table_log;
+    var ml_actual: u8 = fse_compress.min_table_log;
+    var of_actual: u8 = fse_compress.min_table_log;
+
+    var ll_store = DynamicTableStore{};
+    var ml_store = DynamicTableStore{};
+    var of_store = DynamicTableStore{};
+    var ll_rle_store = RleTableStore{};
+    var ml_rle_store = RleTableStore{};
+    var of_rle_store = RleTableStore{};
+
+    var ll_ct: fse_ctable.CTable = undefined;
+    var ml_ct: fse_ctable.CTable = undefined;
+    var of_ct: fse_ctable.CTable = undefined;
+
+    // Each table independently uses `set_rle` or `set_compressed`; uniform
+    // columns need no normalized-count header beyond their one symbol.
+    if (ll_rle) {
+        ll_ct = buildRleTable(&ll_rle_store, last_ll_code);
+    } else {
+        const ll_log = fse_compress.optimalTableLog(constants.ll_fse_log, n, max_ll_code);
+        ll_actual = fse_compress.normalizeCountsExt(ll_norm[0 .. max_ll_code + 1], ll_counts[0 .. max_ll_code + 1], ll_log, n_ll, n_ll >= 2048) catch return null;
+        ll_ct = buildDynamicTable(&ll_store, ll_norm[0 .. max_ll_code + 1], max_ll_code, ll_actual) catch return null;
+    }
+    if (ml_rle) {
+        ml_ct = buildRleTable(&ml_rle_store, last_ml_code);
+    } else {
+        const ml_log = fse_compress.optimalTableLog(constants.ml_fse_log, n, max_ml_code);
+        ml_actual = fse_compress.normalizeCountsExt(ml_norm[0 .. max_ml_code + 1], ml_counts[0 .. max_ml_code + 1], ml_log, n_ml, n_ml >= 2048) catch return null;
+        ml_ct = buildDynamicTable(&ml_store, ml_norm[0 .. max_ml_code + 1], max_ml_code, ml_actual) catch return null;
+    }
+    if (of_rle) {
+        of_ct = buildRleTable(&of_rle_store, last_of_code);
+    } else {
+        const of_log = fse_compress.optimalTableLog(constants.off_fse_log, n, max_of_code);
+        of_actual = fse_compress.normalizeCountsExt(of_norm[0 .. max_of_code + 1], of_counts[0 .. max_of_code + 1], of_log, n_of, n_of >= 2048) catch return null;
+        of_ct = buildDynamicTable(&of_store, of_norm[0 .. max_of_code + 1], max_of_code, of_actual) catch return null;
+    }
+
+    const ll_type: usize = if (ll_rle) 1 else 2;
+    const of_type: usize = if (of_rle) 1 else 2;
+    const ml_type: usize = if (ml_rle) 1 else 2;
+
+    var pos: usize = 0;
+    if (out.len < 1) return error.DstSizeTooSmall;
+    // LL in bits 7-6, OF in 5-4, ML in 3-2.
+    out[pos] = @intCast((ll_type << 6) + (of_type << 4) + (ml_type << 2));
+    pos += 1;
+
+    // Order on the wire: LL, then OF, then ML. RLE tables carry one symbol;
+    // compressed tables carry a normalized-count header.
+    if (ll_rle) {
+        out[pos] = @intCast(last_ll_code);
+        pos += 1;
+    } else {
+        pos += fse_compress.writeNCount(out[pos..], ll_norm[0 .. max_ll_code + 1], max_ll_code, ll_actual) catch return null;
+    }
+    if (of_rle) {
+        out[pos] = @intCast(last_of_code);
+        pos += 1;
+    } else {
+        pos += fse_compress.writeNCount(out[pos..], of_norm[0 .. max_of_code + 1], max_of_code, of_actual) catch return null;
+    }
+    if (ml_rle) {
+        out[pos] = @intCast(last_ml_code);
+        pos += 1;
+    } else {
+        pos += fse_compress.writeNCount(out[pos..], ml_norm[0 .. max_ml_code + 1], max_ml_code, ml_actual) catch return null;
+    }
+    const stream_len = try encodeSequencesWithTables(alloc, out[pos..], seqs, &ll_ct, &ml_ct, &of_ct);
+    return pos + stream_len;
+}
+/// The table-independent half of sequence encoding: symbol and extra-bit
+/// bitstream generation against three already-built tables.
+fn encodeSequencesWithTables(
+    alloc: std.mem.Allocator,
+    out: []u8,
+    seqs: []const Seq,
+    ll_ct: *const fse_ctable.CTable,
+    ml_ct: *const fse_ctable.CTable,
+    of_ct: *const fse_ctable.CTable,
+) errors.ZstdError!usize {
+    if (seqs.len == 0) return error.SrcSizeWrong;
+
+    // Both code arrays live in one stack buffer. The finder caps a block at
+    // `max_sequences`, so no block reaches the allocator here; the fallback
+    // keeps the helper correct if a caller ever passes more.
+    var stack_codes: [2 * search.max_sequences]u8 = undefined;
+    const codes = if (seqs.len <= search.max_sequences)
+        stack_codes[0 .. 2 * seqs.len]
+    else
+        try alloc.alloc(u8, 2 * seqs.len);
+    defer if (seqs.len > search.max_sequences) alloc.free(codes);
     const ll_codes = codes[0..seqs.len];
     const ml_codes = codes[seqs.len..];
     for (seqs, 0..) |sq, i| {
@@ -293,11 +503,11 @@ fn encodeSequencesPredefinedInto(alloc: std.mem.Allocator, out: []u8, seqs: []co
     var bc = bitstream_mod.BIT_CStream.init(out) catch return error.DstSizeTooSmall;
 
     var st_ml: fse_ctable.CState = .{};
-    st_ml.initState(&ml_ct, ml_codes[seqs.len - 1]);
+    st_ml.initState(ml_ct, ml_codes[seqs.len - 1]);
     var st_of: fse_ctable.CState = .{};
-    st_of.initState(&of_ct, seqs[seqs.len - 1].offCode);
+    st_of.initState(of_ct, seqs[seqs.len - 1].offCode);
     var st_ll: fse_ctable.CState = .{};
-    st_ll.initState(&ll_ct, ll_codes[seqs.len - 1]);
+    st_ll.initState(ll_ct, ll_codes[seqs.len - 1]);
 
     const li = seqs.len - 1;
     writeExtraBits(seqs[li], ll_codes[li], ml_codes[li], &bc);
@@ -306,9 +516,9 @@ fn encodeSequencesPredefinedInto(alloc: std.mem.Allocator, out: []u8, seqs: []co
     var i: usize = seqs.len - 1;
     while (i > 0) {
         i -= 1;
-        st_of.encodeSymbol(&of_ct, &bc, seqs[i].offCode);
-        st_ml.encodeSymbol(&ml_ct, &bc, ml_codes[i]);
-        st_ll.encodeSymbol(&ll_ct, &bc, ll_codes[i]);
+        st_of.encodeSymbol(of_ct, &bc, seqs[i].offCode);
+        st_ml.encodeSymbol(ml_ct, &bc, ml_codes[i]);
+        st_ll.encodeSymbol(ll_ct, &bc, ll_codes[i]);
         writeExtraBits(seqs[i], ll_codes[i], ml_codes[i], &bc);
         bc.flushBits();
     }
@@ -389,14 +599,43 @@ pub fn compressBlockWithWindow(
     if (max_offset == std.math.maxInt(u32)) {
         return compressBlockWith(allocator, dst, src, is_last, entropy, search_config, long_matches, prefix, window);
     }
-    return compressBlockWithConfig(allocator, dst, src, is_last, entropy, search_config, long_matches, prefix, window, max_offset);
+    return compressBlockWithConfig(allocator, dst, src, is_last, entropy, search_config, long_matches, prefix, window, null, null, max_offset);
+}
+
+/// Like `compressBlockWithWindow`, but `match_src` already holds all history in
+/// front of the block, contiguously, and `start` says where the block's own
+/// bytes begin inside it. Nothing is copied; `match_src[start .. start +
+/// block_len]` is the block. `long_matches`, `max_offset` and everything else
+/// are as in `compressBlockWithWindow`.
+pub fn compressBlockWithWindowContiguous(
+    allocator: std.mem.Allocator,
+    dst: []u8,
+    match_src: []const u8,
+    start: usize,
+    block_len: usize,
+    is_last: bool,
+    entropy: *FrameEntropy,
+    search_config: *const BlockSearch,
+    long_matches: ?[]const search.LongMatch,
+    max_offset: u32,
+) errors.ZstdError!usize {
+    const src = match_src[start .. start + block_len];
+    return compressBlockWithConfig(allocator, dst, src, is_last, entropy, search_config, long_matches, &.{}, null, match_src, start, max_offset);
 }
 
 /// Maps a strategy and level onto concrete search parameters. Every strategy it
 /// names runs a different search engine or parser; see `search.paramsForStrategy`.
 pub fn searchConfigFor(strategy: constants.Strategy, level: i32) BlockSearch {
+    return searchConfigForSize(strategy, level, 0);
+}
+
+/// Like `searchConfigFor`, but selects the level's parameter table from the
+/// input size. The reference uses smaller windows and tables for small inputs;
+/// that choice is invisible when the size is passed as zero, which is why the
+/// one-shot path supplies it.
+pub fn searchConfigForSize(strategy: constants.Strategy, level: i32, src_size: usize) BlockSearch {
     return .{
-        .params = search.paramsForStrategy(strategy, level),
+        .params = search.paramsForStrategySized(strategy, level, src_size),
         .prices = search.SequencePrices.init(),
     };
 }
@@ -667,6 +906,19 @@ test "an over-window match is dropped rather than truncated" {
     // The bound holds whether or not any sequence survives: in random data a
     // 1 KB window can be match-free, and that is a valid outcome.
     try testing.expect(tight.largestOffset() <= 1024);
+}
+
+test "uniform sequence symbol columns use RLE tables instead of invalid compressed tables" {
+    const alloc = testing.allocator;
+    const sq = Seq{ .litLen = 0, .matchLen = 3, .offCode = 2, .offExtra = 0 };
+    const seqs = [4]Seq{ sq, sq, sq, sq };
+    var out: [256]u8 = undefined;
+    const result = try encodeCompressedSequencesInto(alloc, &out, &seqs);
+    try testing.expect(result != null);
+    // One symbol on each column: LL, OF and ML all select `set_rle`. Emitting
+    // `set_compressed` for a uniform FSE table produces a stream conforming
+    // decoders reject; one-byte RLE table descriptions are correct and shorter.
+    try testing.expectEqual(@as(u8, (1 << 6) + (1 << 4) + (1 << 2)), out[0]);
 }
 
 test "windowLimitFor reports the largest describable distance" {

@@ -1,6 +1,7 @@
 ---
 title: Legacy Decompression
 description: Historic frame detection and native decompression for v0.1 through v0.7.
+keywords: "legacy zstd frames, historic formats, v0.1 to v0.7, legacy magic numbers, legacy decoder"
 ---
 
 # Legacy Decompression
@@ -105,8 +106,9 @@ Historic frames: all seven versions (v0.1..v0.7) recognised, versioned, and supp
 
 1. **`zstd.legacy.isLegacy(src)`**: Detects any historical Zstandard frame magic number (`0xFD2FB51E` through `0xFD2FB527`).
 2. **`zstd.legacyDetect.legacyVersion(src)`**: Returns the detected numeric major version (`1` through `7`) or `null` for modern/non-legacy frames.
-3. **Full Native Decoding**: All seven versions (v0.1, v0.2, v0.3, v0.4, v0.5, v0.6, and v0.7) have dedicated native Zig decoders implementing their respective historical entropy models and block structures.
-4. **Safety**: Corrupted or incomplete historical frames return clean errors without writing out of bounds or leaking memory.
+3. **`zstd.legacyDetect.detect(src)`**: The same detection in one call, returning `?Format { version: u8, supported: bool }`; `null` for modern, skippable, short, or near-miss input.
+4. **Full Native Decoding**: All seven versions (v0.1, v0.2, v0.3, v0.4, v0.5, v0.6, and v0.7) have dedicated native Zig decoders implementing their respective historical entropy models and block structures.
+5. **Safety**: Corrupted or incomplete historical frames return clean errors without writing out of bounds or leaking memory.
 
 ## Run Command
 

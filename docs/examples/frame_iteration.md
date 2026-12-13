@@ -1,6 +1,7 @@
 ---
 title: Frame Iteration
 description: Walking concatenated frames in a buffer, regular and skippable.
+keywords: "FrameIterator, concatenated frames, skippable frames, frame offsets, frame iteration"
 ---
 
 # Frame Iteration
@@ -94,9 +95,9 @@ frame 0: skippable at offset 0, 37 bytes total, payload 29 bytes
 frame 1: regular at offset 37, 73 bytes total, header 6, window 64, content 64 bytes
          the first frame, with enough text to be worth compressing at all
 frame 2: skippable at offset 110, 8 bytes total, payload 0 bytes
-frame 3: regular at offset 118, 77 bytes total, header 6, window 68, content 68 bytes
+frame 3: regular at offset 118, 71 bytes total, header 6, window 68, content 68 bytes
          the second frame, also compressible, and a different length entirely
-4 frames, 195 bytes consumed of 195
+4 frames, 189 bytes consumed of 189
 truncated input: 3 complete frames before the error
 ```
 

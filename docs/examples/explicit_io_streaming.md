@@ -1,6 +1,7 @@
 ---
 title: Explicit IO Streaming
 description: Explicit std.Io chunk streaming file compression, decompression, and client-side Encoder/Decoder contexts.
+keywords: "explicit io streaming, chunked file compression, std.Io.Dir, Encoder Decoder, zig file streaming"
 ---
 
 # Explicit std.Io Streaming File Compression & Decompression
@@ -207,8 +208,8 @@ pub fn main(init: std.process.Init) !void {
 ==================================================
 Explicit std.Io Streaming File Compression & Decompression
 ==================================================
-1. Stream-compressed 'explicit_io_input.txt' (41500 B) -> 'explicit_io_output.txt.zst' (216 B, ratio: 0.52%)
-2. Stream-decompressed 'explicit_io_output.txt.zst' (216 B) -> 'explicit_io_restored.txt' (41500 B)
+1. Stream-compressed 'explicit_io_input.txt' (41500 B) -> 'explicit_io_output.txt.zst' (96 B, ratio: 0.23%)
+2. Stream-decompressed 'explicit_io_output.txt.zst' (96 B) -> 'explicit_io_restored.txt' (41500 B)
 3. Verified restored file matches original exactly bit-for-bit!
 
 --- Client-Side Explicit Encoder & Decoder Contexts ---

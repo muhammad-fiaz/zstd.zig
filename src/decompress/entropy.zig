@@ -83,6 +83,31 @@ fn buildSeqTableRle(
     return .{ .log = 0, .entries = entries, .allocator = allocator };
 }
 
+/// Builds a sequence table by copying an already-built FSE table, mapping each
+/// entry's symbol onto the base value and extra-bit count of the code set the
+/// table belongs to. Used to seed a frame with a dictionary's tables, which are
+/// stored as plain FSE tables rather than normalized counts.
+fn copySeqTable(
+    allocator: std.mem.Allocator,
+    dt: *const fse_dtable.DTable,
+    base_values: []const u32,
+    add_bits: []const u8,
+) errors.ZstdError!SeqTable {
+    const entries = try allocator.alloc(SeqSymbol, dt.entries.len);
+    errdefer allocator.free(entries);
+    for (dt.entries, 0..) |e, i| {
+        const sym: usize = e.symbol;
+        if (sym >= base_values.len or sym >= add_bits.len) return error.DictionaryCorrupted;
+        entries[i] = .{
+            .newState = e.newState,
+            .nbBits = e.nbBits,
+            .nbAddBits = add_bits[sym],
+            .base = base_values[sym],
+        };
+    }
+    return .{ .log = dt.log, .entries = entries, .allocator = allocator };
+}
+
 const SymbolMode = enum(u2) { predefined = 0, rle = 1, compressed = 2, repeat = 3 };
 
 /// Decodes one symbol-compression mode from `src` and installs the matching
@@ -220,6 +245,35 @@ pub const State = struct {
     pub fn deinit(self: *State) void {
         self.resetFrame();
     }
+
+    /// Installs the entropy state a dictionary carried, as a frame compressed
+    /// against it expects: the literal Huffman table and the three sequence
+    /// tables are usable in repeat mode from the first block, and the repeat
+    /// offsets continue the dictionary's history rather than starting over.
+    /// `self` must be freshly reset; the tables are deep-copied because the
+    /// dictionary is shared and outlives the frame.
+    pub fn seedDictionary(
+        self: *State,
+        huffman: ?*const huf_decompress.HuffDecoder,
+        offsets: *const fse_dtable.DTable,
+        match_lengths: *const fse_dtable.DTable,
+        literal_lengths: *const fse_dtable.DTable,
+        rep: [3]u32,
+    ) errors.ZstdError!void {
+        if (huffman) |table| {
+            if (self.huf) |*old| old.deinit();
+            self.huf = try table.clone(self.allocator);
+            self.lit_entropy = true;
+        }
+        var of = try copySeqTable(self.allocator, offsets, &constants.of_base, constants.of_bits[0..]);
+        replaceTable(self, .of, &of);
+        var ml = try copySeqTable(self.allocator, match_lengths, &constants.ml_base, constants.ml_bits[0..]);
+        replaceTable(self, .ml, &ml);
+        var ll = try copySeqTable(self.allocator, literal_lengths, &constants.ll_base, constants.ll_bits[0..]);
+        replaceTable(self, .ll, &ll);
+        self.fse_entropy = true;
+        self.rep = rep;
+    }
 };
 
 // Literals section
@@ -275,13 +329,13 @@ fn decodeRawOrRleLiterals(
             lhSize = 2;
             if (src.len < 2) return error.SrcSizeWrong;
             // MEM_readLE16(istart) >> 4
-            litSize = (@as(usize, b0) | (@as(usize, src[1]) << 8)) >> 4;
+            litSize = bits.readLe16(src) >> 4;
         },
         3 => {
             lhSize = 3;
             if (src.len < 3) return error.SrcSizeWrong;
             // MEM_readLE24(istart) >> 4
-            litSize = (@as(usize, b0) | (@as(usize, src[1]) << 8) | (@as(usize, src[2]) << 16)) >> 4;
+            litSize = bits.readLe24(src) >> 4;
         },
     }
     if (litSize > blockSizeMax) return error.Corruption;

@@ -1,11 +1,14 @@
 ---
 title: Constants
 description: Library constants for magic numbers, sizes, and limits.
+keywords: "zstd constants, magic number, block size, content size, version functions, limits"
 ---
 
 # Constants
 
-All constants are exposed as top-level aliases (not under `zstd.constants`).
+All public constants are exposed as top-level aliases (there is no exported
+`zstd.constants` namespace). A few internal limits from `src/common/constants.zig`
+are listed below for reference.
 
 ## Top-Level Aliases
 
@@ -48,21 +51,21 @@ if (zstd.getFrameContentSize(data) == zstd.CONTENTSIZE_UNKNOWN) { /* ... */ }
 
 | Constant | Value | Description |
 |----------|-------|-------------|
-| `blockSizeMax` | `131072` (128 KB) | Maximum block size (`1 << 17`) |
-| `block_size_log_max` | `17` | Log2 of maximum block size |
-| `contentsize_unknown` | `0xFFFFFFFFFFFFFFFF` | Sentinel for unknown content size |
-| `contentsize_error` | `0xFFFFFFFFFFFFFFFF - 1` | Sentinel for content size error |
-| `max_input_size` | platform-dependent | Maximum input size |
-| `window_log_min/max` | `10` / `30` (32-bit) or `31` (64-bit) | Window log range |
-| `c_level_min/max/default` | `-131072` / `22` / `3` | Compression level range |
+| `BLOCKSIZE_MAX` | `131072` (128 KiB) | Maximum block size (`1 << 17`) |
+| `block_size_log_max` | `17` | Log2 of maximum block size (internal) |
+| `CONTENTSIZE_UNKNOWN` | `0xFFFFFFFFFFFFFFFF` | Sentinel for unknown content size |
+| `CONTENTSIZE_ERROR` | `0xFFFFFFFFFFFFFFFF - 1` | Sentinel for content size error |
+| `MAX_INPUT_SIZE` | platform-dependent | Maximum input size |
+| `window_log_min/max` | `10` / `30` (32-bit) or `31` (64-bit) | Window log range (internal) |
+| `c_level_min/max/default` | `-131072` / `22` / `3` | Compression level range (internal; use `minCLevel()`/`maxCLevel()`/`defaultCLevel()`) |
 
 ## Version Functions and Constants
 
 ```zig
-pub const version: []const u8 = "0.0.5";
+pub const version: []const u8 = "0.0.6";
 
-pub fn versionString() []const u8     // "0.0.5"
-pub fn versionNumber() u32            // 5
+pub fn versionString() []const u8     // "0.0.6"
+pub fn versionNumber() u32            // 6
 pub fn specVersionString() []const u8 // "1.6.0"
 pub fn specVersionNumber() u32        // 10600
 pub fn minCLevel() i32                // -131072
@@ -80,9 +83,9 @@ std.debug.print("Default level: {d}\n", .{zstd.defaultCLevel()});
 
 | Constant | Value | Description |
 |----------|-------|-------------|
-| `zstd.version` | `"0.0.5"` | This library's release version, as a comptime string |
-| `zstd.versionString()` | `"0.0.5"` | The same string, as a function |
-| `zstd.versionNumber()` | `5` | `major*100*100 + minor*100 + patch` for `0.0.5` |
+| `zstd.version` | `"0.0.6"` | This library's release version, as a comptime string |
+| `zstd.versionString()` | `"0.0.6"` | The same string, as a function |
+| `zstd.versionNumber()` | `6` | `major*100*100 + minor*100 + patch` for `0.0.6` |
 | `zstd.specVersionString()` | `"1.6.0"` | Zstandard format specification implemented |
 | `zstd.specVersionNumber()` | `10600` | `major*100*100 + minor*100 + patch` for `1.6.0` |
 

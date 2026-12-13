@@ -1,6 +1,7 @@
 ---
 title: Dictionary / DictionaryBuilder
-description: Dictionary compression and decompression types.
+description: Dictionary, DictionaryBuilder, and PreparedDictionary types for training, loading, and reusing zstd dictionaries.
+keywords: "Dictionary api, DictionaryBuilder, dictionary training, prepared dictionary, zstd dictionary types"
 ---
 
 > **Spec conformance:** zstd.zig implements the [Zstandard 1.6.0 specification](https://github.com/facebook/zstd/blob/dev/doc/zstd_compression_format.md) natively in Zig - every algorithm, frame element, and default table in this document follows that version.
@@ -19,12 +20,15 @@ Loaded dictionary with raw `data` (including 8-byte header `MAGIC_DICTIONARY + d
 ```zig
 pub const Dictionary = struct {
     data: []u8,
-    dictId: u32,
+    id: u32,
     allocator: std.mem.Allocator,
+    content_offset: usize = 0,
+    entropy: ?EntropyTables = null,
 
     pub fn deinit(self: *Dictionary) void
     pub fn dictId(self: *const Dictionary) u32
     pub fn content(self: *const Dictionary) []const u8 // without 8-byte header if present
+    pub fn entropyTables(self: *const Dictionary) ?*const EntropyTables
 };
 ```
 
@@ -135,7 +139,7 @@ defer fd.deinit();
 | Old (removed) | New |
 |---------------|-----|
 | `CDict.init(dict_buffer, level)` / `CDict.compress` | `Dictionary` + `createDictionaryFromData` / `compressWithOptions(.dictionary)` |
-| `DDict.init(dict_buffer)` / `DDict.decompress` | `Dictionary` + `loadDictionary` / `decompress` |
+| `DDict.init(dict_buffer)` / `DDict.decompress` | `Dictionary` + `loadDictionary` / `decompressWithOptions(.dictionary)` |
 | `compressUsingDict(alloc, src, dict, level)` | `compressWithOptions(alloc, src, .{ .dictionary = &dict })` |
 | `decompressUsingDict(alloc, src, dict)` | `decompressWithOptions(alloc, src, .{ .dictionary = &dict })` |
 | `getDictIDFromDict` / `getDictIDFromFrame` | `dict.dictId()` / `(try getFrameHeader(src)).dictId` |

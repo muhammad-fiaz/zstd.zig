@@ -1,6 +1,7 @@
 ---
 title: Examples
-description: Code examples for zstd.zig compression library.
+description: "All 21 runnable zstd.zig examples: compression, streaming, dictionaries, multithreading, files, and legacy frames."
+keywords: "zstd examples, zig compression examples, code samples, zstd.zig demos, runnable examples"
 ---
 
 # Examples

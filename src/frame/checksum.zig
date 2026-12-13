@@ -2,7 +2,7 @@ const xxhash = @import("../common/xxhash.zig");
 
 pub fn computeChecksum(data: []const u8) u32 {
     const h = xxhash.xxhash64(data, 0);
-    return @truncate(h & 0xFFFFFFFF);
+    return @truncate(h);
 }
 
 pub const ChecksumState = struct {
@@ -17,7 +17,7 @@ pub const ChecksumState = struct {
     }
 
     pub fn final(self: *const ChecksumState) u32 {
-        return @truncate(self.state.digest() & 0xFFFFFFFF);
+        return @truncate(self.state.digest());
     }
 };
 

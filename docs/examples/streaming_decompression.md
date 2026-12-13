@@ -1,6 +1,7 @@
 ---
 title: Streaming Decompression
 description: Streaming decompression with StreamingDecompressor and backpressure handling.
+keywords: "streaming decompression example, StreamingDecompressor, DStream, backpressure, incremental decode"
 ---
 
 # Streaming Decompression
@@ -59,7 +60,7 @@ pub fn main() !void {
 ## Output
 
 ```text
-Stream decompressed 16800 bytes from 135 bytes of input
+Stream decompressed 16800 bytes from 87 bytes of input
 Verified streaming decompression
 ```
 

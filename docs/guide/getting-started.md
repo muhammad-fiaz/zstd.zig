@@ -1,6 +1,7 @@
 ---
 title: Getting Started
-description: Get up and running with zstd.zig in minutes.
+description: Install zstd.zig, wire it into build.zig, and run your first compression and decompression in minutes.
+keywords: "zstd.zig quickstart, getting started zig, zstandard library, zig package manager, first compression, pure zig zstd"
 ---
 
 > **Spec conformance:** zstd.zig implements the [Zstandard 1.6.0 specification](https://github.com/facebook/zstd/blob/dev/doc/zstd_compression_format.md) natively in Zig - every algorithm, frame element, and default table in this document follows that version.
@@ -11,11 +12,11 @@ description: Get up and running with zstd.zig in minutes.
 zstd.zig is a complete native Zig implementation of [Zstandard](https://facebook.github.io/zstd/) compression. No C bindings, no external dependencies - just Zig.
 
 ::: warning Version Requirement
-This library targets **Zig 0.17.0**. Download from [ziglang.org](https://ziglang.org/download/).
+This library targets **Zig 0.17.1**. Download from [ziglang.org](https://ziglang.org/download/).
 
 | Zig Version | Status |
 |-------------|--------|
-| 0.17.0 | Supported - required for this library |
+| 0.17.1 | Supported - required for this library |
 | 0.16.x | Use library v0.0.3 (previous stable) |
 :::
 
@@ -25,7 +26,7 @@ Add zstd.zig to your `build.zig.zon`:
 
 ```zig
 .zstd = .{
-    .url = "https://github.com/muhammad-fiaz/zstd.zig/archive/refs/tags/0.0.5.tar.gz",
+    .url = "https://github.com/muhammad-fiaz/zstd.zig/archive/refs/tags/0.0.6.tar.gz",
     .hash = "...",  // use zig fetch --save to get the hash
 },
 ```

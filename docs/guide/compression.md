@@ -1,6 +1,7 @@
 ---
 title: Compression
 description: Compress data with zstd.zig using CompressionOptions and numeric levels.
+keywords: "zstd compression guide, compression options, compression level, compress data in zig, zstd frame encoding"
 ---
 
 # Compression
@@ -39,7 +40,7 @@ literal sections, and FSE-encoded sequence sections all conform exactly.
 
 ## Compression Levels (i32)
 
-Levels are plain `i32`, range `-131072` to `22` (see `constants.c_level_min/max`). Use `zstd.compressWithLevel` for numeric control:
+Levels are plain `i32`, range `-131072` to `22` (see `zstd.minCLevel()` / `zstd.maxCLevel()`). Use `zstd.compressWithLevel` for numeric control:
 
 ```zig
 // Numeric levels 1-22 (and negative levels for fast modes)
@@ -64,7 +65,7 @@ const def = zstd.defaultCLevel(); // 3
 pub fn compressWithLevel(allocator: std.mem.Allocator, src: []const u8, level: i32) anyerror![]u8
 ```
 
-> **Note:** Compression levels are plain `i32` values (e.g. `constants.c_level_default`, or 1 to 22).
+> **Note:** Compression levels are plain `i32` values (e.g. `zstd.CLEVEL_DEFAULT`, or 1 to 22).
 
 ## CompressionOptions
 
@@ -79,11 +80,21 @@ pub const CompressionOptions = struct {
     searchLog: u8 = 0,
     minMatch: u8 = 0,
     targetLength: u32 = 0,
-    strategy: Strategy = .fast,
+    strategy: ?Strategy = null,
     checksum: bool = false,
     dictId: u32 = 0,
+    dictionary: ?*const Dictionary = null,
+    preparedDictionary: ?*const PreparedDictionary = null,
     contentSize: ?u64 = null,
-
+    longDistanceMatching: bool = false,
+    ldmHashLog: u8 = 0,
+    ldmBucketSizeLog: u8 = 0,
+    ldmMinMatch: u32 = 0,
+    ldmHashRateLog: u8 = 0,
+    workers: usize = 0,
+    jobSize: usize = 0,
+    overlapLog: u8 = 0,
+    io: ?std.Io = null,
 };
 ```
 
@@ -113,10 +124,17 @@ defer allocator.free(c2);
 | `searchLog` | `u8` | `0` | Search log override |
 | `minMatch` | `u8` | `0` | Minimum match length |
 | `targetLength` | `u32` | `0` | Target length |
-| `strategy` | `Strategy` | `.fast` | `fast, dfast, greedy, lazy, lazy2, btlazy2, btopt, btultra, btultra2` |
+| `strategy` | `?Strategy` | `null` | `fast, dfast, greedy, lazy, lazy2, btlazy2, btopt, btultra, btultra2`; `null` uses the level's strategy |
 | `checksum` | `bool` | `false` | Enable XXH64 checksum |
 | `dictId` | `u32` | `0` | Dictionary ID for frame header |
+| `dictionary` | `?*const Dictionary` | `null` | Dictionary content the encoder may match into |
+| `preparedDictionary` | `?*const PreparedDictionary` | `null` | Prepared dictionary with entropy tables |
 | `contentSize` | `?u64` | `null` | Pledged source size (null = auto) |
+| `longDistanceMatching` | `bool` | `false` | Enable long-distance matching |
+| `ldmHashLog` / `ldmBucketSizeLog` / `ldmMinMatch` / `ldmHashRateLog` | `u8` / `u8` / `u32` / `u8` | `0` | LDM tuning; `0` uses level defaults |
+| `workers` | `usize` | `0` | Worker thread count (`0` = single-threaded) |
+| `jobSize` / `overlapLog` | `usize` / `u8` | `0` | Multithreaded job size and overlap |
+| `io` | `?std.Io` | `null` | IO interface for worker-pool synchronization |
 
 
 ## Reusable CompressionContext
