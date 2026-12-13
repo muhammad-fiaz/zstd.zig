@@ -36,6 +36,16 @@ pub const HuffDecoder = struct {
         self.allocator.free(self.table);
         self.table = &.{};
     }
+
+    /// Deep copy. A frame seeded from a dictionary's table needs its own owner,
+    /// because the frame state frees its tables when it resets and the
+    /// dictionary outlives any number of frames.
+    pub fn clone(self: *const HuffDecoder, allocator: std.mem.Allocator) errors.ZstdError!HuffDecoder {
+        const table = try allocator.alloc(Entry, self.table.len);
+        errdefer allocator.free(table);
+        @memcpy(table, self.table);
+        return .{ .table = table, .max_bits = self.max_bits, .allocator = allocator };
+    }
 };
 
 /// Builds a flat decoding table from explicit Huffman weights. `weights` must be

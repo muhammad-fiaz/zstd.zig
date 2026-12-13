@@ -3,7 +3,7 @@
 # zstd.zig
 
 <a href="https://muhammad-fiaz.github.io/zstd.zig/"><img src="https://img.shields.io/badge/docs-muhammad--fiaz.github.io-blue" alt="Documentation"></a>
-<a href="https://ziglang.org/"><img src="https://img.shields.io/badge/Zig-0.17.0-orange.svg?logo=zig" alt="Zig Version"></a>
+<a href="https://ziglang.org/"><img src="https://img.shields.io/badge/Zig-0.17.1-orange.svg?logo=zig" alt="Zig Version"></a>
 <a href="https://github.com/muhammad-fiaz/zstd.zig"><img src="https://img.shields.io/github/stars/muhammad-fiaz/zstd.zig" alt="GitHub stars"></a>
 <a href="https://github.com/muhammad-fiaz/zstd.zig/issues"><img src="https://img.shields.io/github/issues/muhammad-fiaz/zstd.zig" alt="GitHub issues"></a>
 <a href="https://github.com/muhammad-fiaz/zstd.zig/pulls"><img src="https://img.shields.io/github/issues-pr/muhammad-fiaz/zstd.zig" alt="GitHub pull requests"></a>
@@ -24,7 +24,7 @@
 
 </div>
 
-`zstd.zig` is a complete, native Zig implementation of the [Zstandard](https://facebook.github.io/zstd/) compressed-data format (RFC 8878) targeting **Zig 0.17.0**, built entirely from scratch in pure Zig. No C bindings, no libc, and no external dependencies.
+`zstd.zig` is a complete, native Zig implementation of the [Zstandard](https://facebook.github.io/zstd/) compressed-data format (RFC 8878) targeting **Zig 0.17.1**, built entirely from scratch in pure Zig. No C bindings, no libc, and no external dependencies.
 
 > [!TIP]
 > If you build with zstd.zig, make sure to give it a star!
@@ -62,11 +62,11 @@
 | **All 9 Strategies** | Complete implementation of all match strategies from `fast` to `btultra2` |
 | **Long-Distance Matching** | Gear hash LDM match finder for finding matches across large windows |
 | **Frame Inspection** | `isFrame()`, `getFrameHeader()`, `getFrameContentSize()`, `findFrameCompressedSize()` |
-| **Legacy Format Support** | Full decoding of v0.1 to v0.5 frames; clean detection and refusal of v0.6 and v0.7 |
+| **Legacy Format Support** | Full decoding of v0.1 to v0.7 frames, with version detection and per-version dispatch |
 | **Skippable Frames** | RFC 8878 skippable frame generation, detection, and skipping |
 | **Checksum Verification** | xxHash-64 content checksum verification |
 | **Window Size Limits** | Configurable `maxWindowSize` for decompression protection |
-| **Zero Dependencies** | Pure native Zig targeting Zig 0.17.0 |
+| **Zero Dependencies** | Pure native Zig targeting Zig 0.17.1 |
 
 </details>
 
@@ -81,7 +81,7 @@
 
 | Requirement | Version | Notes |
 |---|---|---|
-| **Zig** | **0.17.0** (required) | Download from [ziglang.org](https://ziglang.org/download/). Zig 0.16.0 is not supported in v0.0.5+; use v0.0.3 for Zig 0.16.x. |
+| **Zig** | **0.17.1** (required) | Download from [ziglang.org](https://ziglang.org/download/). Zig 0.16.0 is not supported in v0.0.6+; use v0.0.3 for Zig 0.16.x. |
 | **Operating System** | Windows 10+, Linux, macOS | Cross-platform support |
 
 ---
@@ -120,14 +120,14 @@ zig build -Dtarget=x86-windows
 
 ## Installation
 
-### Method 1: Zig Fetch (Recommended) - Latest Release (Zig 0.17.0)
+### Method 1: Zig Fetch (Recommended) - Latest Release (Zig 0.17.1)
 
 ```bash
-zig fetch --save https://github.com/muhammad-fiaz/zstd.zig/archive/refs/tags/0.0.5.tar.gz
+zig fetch --save https://github.com/muhammad-fiaz/zstd.zig/archive/refs/tags/0.0.6.tar.gz
 ```
 
 > [!NOTE]
-> `zstd.zig` v0.0.5+ exclusively targets **Zig 0.17.0** (using new `std.Io` APIs and language builtins). **Zig 0.16.0 is not supported** in this release. If your project is on Zig 0.16.0, use the previous stable release `v0.0.3`:
+> `zstd.zig` v0.0.6+ exclusively targets **Zig 0.17.1** (using new `std.Io` APIs and language builtins). **Zig 0.16.0 is not supported** in this release. If your project is on Zig 0.16.0, use the previous stable release `v0.0.3`:
 >
 > ```bash
 > zig fetch --save https://github.com/muhammad-fiaz/zstd.zig/archive/refs/tags/0.0.3.tar.gz

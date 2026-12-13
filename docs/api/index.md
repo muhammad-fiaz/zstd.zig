@@ -1,6 +1,7 @@
 ---
 title: API Reference
 description: Complete API reference for zstd.zig compression library.
+keywords: "zstd.zig api reference, top-level functions, compression api, decompression api, frame api, zig zstd"
 ---
 
 # API Reference
@@ -126,7 +127,7 @@ pub fn decompressInto(allocator: std.mem.Allocator, dst: []u8, src: []const u8) 
 ### `compressBound` / `decompressBound` / `findFrameCompressedSize`
 
 ```zig
-pub fn compressBound(srcSize: usize) usize
+pub fn compressBound(srcSize: usize) ZstdError!usize
 pub fn decompressBound(allocator: std.mem.Allocator, src: []const u8) ZstdError!usize
 pub fn findFrameCompressedSize(allocator: std.mem.Allocator, src: []const u8) ZstdError!usize
 ```
@@ -138,7 +139,7 @@ pub fn getFrameContentSize(src: []const u8) u64 // CONTENTSIZE_UNKNOWN / CONTENT
 pub fn getFrameHeader(src: []const u8) ZstdError!FrameHeader
 pub fn isFrame(src: []const u8) bool
 pub fn isSkippableFrame(src: []const u8) bool
-pub fn writeSkippableFrame(dst: []u8, data: []const u8, magic_variant: u32) usize
+pub fn writeSkippableFrame(dst: []u8, data: []const u8, magicVariant: u32) usize
 pub fn readSkippableFrame(dst: []u8, src: []const u8) ZstdError!usize
 ```
 
@@ -153,12 +154,12 @@ pub fn getCompressionParameters(level: i32, srcSize: usize, windowLog: u8) Compr
 ### Version
 
 ```zig
-pub fn versionString() []const u8 // "0.0.5"
-pub fn versionNumber() u32 // 5
+pub fn versionString() []const u8 // "0.0.6"
+pub fn versionNumber() u32 // 6
 pub fn minCLevel() i32
 pub fn maxCLevel() i32
 pub fn defaultCLevel() i32
-pub const version = "0.0.5";
+pub const version = "0.0.6";
 pub fn specVersionString() []const u8 // "1.6.0"
 pub fn specVersionNumber() u32 // 10600
 ```
@@ -167,8 +168,8 @@ pub fn specVersionNumber() u32 // 10600
 
 | Type | Description |
 |------|-------------|
-| [CompressionOptions](/api/compress-options) | `level: i32, windowLog/hashLog/chainLog/searchLog/minMatch/targetLength/strategy/checksum/dictId/contentSize` |
-| [DecompressionOptions](/api/decompress-options) | `maxWindowSize: usize, forceIgnoreChecksum: bool` |
+| [CompressionOptions](/api/compress-options) | `level: i32, windowLog/hashLog/chainLog/searchLog/minMatch/targetLength/strategy/checksum/dictId/dictionary/preparedDictionary/contentSize/longDistanceMatching/ldm*/workers/jobSize/overlapLog/io` |
+| [DecompressionOptions](/api/decompress-options) | `maxWindowSize: usize, forceIgnoreChecksum: bool, dictionary: ?*const Dictionary, requireDictionaryMatch: bool` |
 | [Encoder](/api/compressor#encoder) | High-level client compression encoder with explicit multithreading and options |
 | [Decoder](/api/decompressor#decoder) | High-level client decompression decoder with window limit and dictionary control |
 | [Context](/api/index#context) | Unified reusable `compress`/`decompress` context (recommended) |
@@ -227,14 +228,14 @@ zstd.zig exposes modular, cohesive namespaces grouping functionality by responsi
 - `Dictionary` — dictionary state, `dictId()`, `content()`, and `deinit()`.
 - `load(allocator, data) ZstdError!Dictionary` — parse raw dictionary bytes.
 - `createFromData(allocator, data, dictId) ZstdError!Dictionary` — create dictionary with custom ID.
-- `prepare(allocator, *Dictionary) ZstdError!PreparedDictionary` — pre-parse tables for high-throughput reuse.
+- `prepare(allocator, source) ZstdError!PreparedDictionary` — pre-parse a dictionary blob's tables for high-throughput reuse.
 - `trainCover(...)`, `trainFastCover(...)` — train dictionary models from sample corpora.
 
 ### `zstd.legacy`
-- `isLegacy(src) bool` — true for any historical Zstandard format (v0.1 through v0.7).
-- `detect(src) Format` — returns specific detected legacy format.
-- `legacyVersion(src) ?u8` — returns numeric version (1-7) or null.
-- `supportsDecode(version) bool` — true for supported historic decoders.
+- `isLegacy(src) bool` - true for any historical Zstandard format (v0.1 through v0.7).
+- `legacyVersion(src) ?u8` - returns numeric version (1-7) or null.
+- `detect(src) ?Format` - returns `Format { version: u8, supported: bool }`, or null when not a historic frame.
+- `supportsDecode(version) bool` - true for supported historic decoders.
 - `decompress(allocator, dst, src) ZstdError!Result` — decompress any recognized historic frame.
 - `v01` through `v07` — per-version module declarations.
 

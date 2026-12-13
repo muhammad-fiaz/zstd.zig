@@ -1,7 +1,7 @@
-/// zstd.zig 0.0.5, implementing Zstandard v1.6.0 on Zig 0.17.
+/// zstd.zig 0.0.6, implementing Zstandard v1.6.0 on Zig 0.17.
 /// The caller supplies the allocator. Compression defaults to single-threaded;
 /// worker threads are strictly opt-in via options.workers or MTCompressor.
-pub const version = "0.0.5";
+pub const version = "0.0.6";
 /// Data-format specification implemented (Zstandard v1.6.0).
 const std = @import("std");
 const builtin = @import("builtin");
@@ -135,6 +135,7 @@ pub const CStream = streamComp.CStream;
 pub const DStream = streamDecomp.DStream;
 pub const EndDirective = streamComp.EndDirective;
 pub const FrameHeader = types.FrameHeader;
+pub const FrameType = types.FrameType;
 pub const BlockType = types.BlockType;
 pub const BlockProperties = types.BlockProperties;
 pub const ZstdError = errors.ZstdError;
@@ -290,9 +291,31 @@ pub const dictionary = struct {
     pub const load = dict_mod.loadDictionary;
     pub const createFromData = dict_mod.createDictionaryFromData;
     pub const prepare = prepareDictionary;
-    pub const train = bld.train;
-    pub const trainCover = bld.trainCover;
-    pub const trainFastCover = bld.trainFastCover;
+    pub const train = bld.trainFromSamples;
+
+    /// COVER-style training over a sample corpus.
+    pub fn trainCover(
+        allocator: std.mem.Allocator,
+        samples: []const []const u8,
+        params: bld.DictBuilderParams,
+        k: usize,
+        d: usize,
+    ) errors.ZstdError!dict_mod.Dictionary {
+        return bld.trainCoverImpl(allocator, samples, params, k, d);
+    }
+
+    /// FastCover-style training over a sample corpus.
+    pub fn trainFastCover(
+        allocator: std.mem.Allocator,
+        samples: []const []const u8,
+        params: bld.DictBuilderParams,
+        k: usize,
+        d: usize,
+        f: u32,
+        accel: u32,
+    ) errors.ZstdError!dict_mod.Dictionary {
+        return bld.trainFastCoverImpl(allocator, samples, params, k, d, f, accel);
+    }
 };
 
 /// Frame namespace: headers, inspection, detection, iteration, and skippable frames.
@@ -320,9 +343,9 @@ pub const frames = struct {
     pub const skip = frame_mod.skipFrame;
 };
 
-/// Explicit I/O namespace: integration with Zig 0.17.0 std.Io Reader and Writer pipelines.
+/// Explicit I/O namespace: integration with Zig 0.17.1 std.Io Reader and Writer pipelines.
 pub const io = struct {
-    /// Compresses data streamed from `reader` into `writer` using explicit Zig 0.17.0 std.Io interfaces.
+    /// Compresses data streamed from `reader` into `writer` using explicit Zig 0.17.1 std.Io interfaces.
     pub fn compressPipeline(
         allocator: std.mem.Allocator,
         reader: *std.Io.Reader,
@@ -354,7 +377,7 @@ pub const io = struct {
         }
     }
 
-    /// Decompresses data streamed from `reader` into `writer` using explicit Zig 0.17.0 std.Io interfaces.
+    /// Decompresses data streamed from `reader` into `writer` using explicit Zig 0.17.1 std.Io interfaces.
     pub fn decompressPipeline(
         allocator: std.mem.Allocator,
         reader: *std.Io.Reader,
@@ -385,6 +408,7 @@ pub const io = struct {
 pub const legacy = struct {
     pub const isLegacy = legacy_decoder.isLegacy;
     pub const detect = legacy_detect.detect;
+    pub const Format = legacy_detect.Format;
     pub const legacyVersion = legacy_detect.legacyVersion;
     pub const supportsDecode = legacy_detect.supportsDecode;
     pub const decompressLegacy = legacy_decoder.decompressLegacy;
@@ -506,11 +530,18 @@ pub fn decompressWithOptions(allocator: std.mem.Allocator, src: []const u8, opti
     const safe_bound = if (bound == 0) src.len * 4 + 1024 else bound;
     const dst = try allocator.alloc(u8, safe_bound);
     errdefer allocator.free(dst);
-    const out_size = try decomp_mod.decompressIntoDictLimits(allocator, dst, src, dict_content, .{
-        .maxWindowSize = options.maxWindowSize,
-        .forceIgnoreChecksum = options.forceIgnoreChecksum,
-        .dictId = if (options.dictionary) |d| d.dictId() else 0,
-    });
+    const out_size = try decomp_mod.decompressIntoDictPreparedLimits(
+        allocator,
+        dst,
+        src,
+        dict_content,
+        if (options.dictionary) |d| d.entropyTables() else null,
+        .{
+            .maxWindowSize = options.maxWindowSize,
+            .forceIgnoreChecksum = options.forceIgnoreChecksum,
+            .dictId = if (options.dictionary) |d| d.dictId() else 0,
+        },
+    );
     if (out_size == dst.len) return dst;
     return try allocator.realloc(dst, out_size);
 }
@@ -638,13 +669,13 @@ pub fn readSkippableFrame(dst: []u8, src: []const u8) ZstdError!usize {
     @memcpy(dst[0..size], src[8 .. 8 + size]);
     return size;
 }
-/// Library version string ("0.0.5").
+/// Library version string ("0.0.6").
 pub fn versionString() []const u8 {
     return version;
 }
 /// Library version as major*100*100 + minor*100 + patch.
 pub fn versionNumber() u32 {
-    return 5;
+    return 6;
 }
 /// Data-format specification version string ("1.6.0").
 pub fn specVersionString() []const u8 {
@@ -762,9 +793,12 @@ const interopHarness = struct {
     allocator: std.mem.Allocator,
 
     fn init(allocator: std.mem.Allocator) !interopHarness {
+        const src = try allocator.alloc(u8, interopMaxLen);
+        errdefer allocator.free(src);
+        const expected = try allocator.alloc(u8, interopMaxLen);
         return .{
-            .src = try allocator.alloc(u8, interopMaxLen),
-            .expected = try allocator.alloc(u8, interopMaxLen),
+            .src = src,
+            .expected = expected,
             .allocator = allocator,
         };
     }
@@ -917,6 +951,7 @@ fn interopRead(allocator: std.mem.Allocator, path: []const u8) ![]u8 {
     defer file.close(testing.io);
     const stat = try file.stat(testing.io);
     const buffer = try allocator.alloc(u8, @intCast(stat.size));
+    errdefer allocator.free(buffer);
     const read = try file.readPositionalAll(testing.io, buffer, 0);
     return allocator.realloc(buffer, read) catch buffer;
 }
@@ -2939,8 +2974,8 @@ test "skippable read wrong magic" {
     try testing.expectError(error.PrefixUnknown, result);
 }
 test "version info" {
-    try testing.expectEqualStrings("0.0.5", versionString());
-    try testing.expectEqual(@as(u32, 5), versionNumber());
+    try testing.expectEqualStrings("0.0.6", versionString());
+    try testing.expectEqual(@as(u32, 6), versionNumber());
     try testing.expectEqualStrings("1.6.0", specVersionString());
     try testing.expectEqual(@as(u32, 1 * 100 * 100 + 6 * 100), specVersionNumber());
     try testing.expect(maxCLevel() == 22);

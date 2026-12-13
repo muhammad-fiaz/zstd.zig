@@ -1,6 +1,7 @@
 ---
 title: FrameHeader
 description: Inspect zstd frame metadata without decompressing.
+keywords: "FrameHeader, frame inspection, frame type, window size, content size, zstd frame metadata"
 ---
 
 > **Spec conformance:** zstd.zig implements the [Zstandard 1.6.0 specification](https://github.com/facebook/zstd/blob/dev/doc/zstd_compression_format.md) natively in Zig - every algorithm, frame element, and default table in this document follows that version.
@@ -54,7 +55,7 @@ if (zstd.isFrame(data)) {
 
 ```zig
 pub fn isSkippableFrame(src: []const u8) bool
-pub fn writeSkippableFrame(dst: []u8, data: []const u8, magic_variant: u32) usize
+pub fn writeSkippableFrame(dst: []u8, data: []const u8, magicVariant: u32) usize
 pub fn readSkippableFrame(dst: []u8, src: []const u8) ZstdError!usize
 ```
 

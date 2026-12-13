@@ -1,6 +1,7 @@
 ---
 title: CompressionContext
 description: Reusable compression context with parameter control.
+keywords: "CompressionContext, reusable compressor, set compression level, set parameters, reset context"
 ---
 
 > **Spec conformance:** zstd.zig implements the [Zstandard 1.6.0 specification](https://github.com/facebook/zstd/blob/dev/doc/zstd_compression_format.md) natively in Zig - every algorithm, frame element, and default table in this document follows that version.
@@ -83,6 +84,52 @@ Set window log override:
 
 ```zig
 pub fn setWindowLog(self: *CompressionContext, log: u8) void
+```
+
+`0` restores automatic sizing; other values are clamped to the valid range.
+
+### `setLongDistanceMatching`
+
+Enable or disable long-distance matching:
+
+```zig
+pub fn setLongDistanceMatching(self: *CompressionContext, enable: bool) void
+```
+
+### `setStrategy`
+
+Override the level's search strategy:
+
+```zig
+pub fn setStrategy(self: *CompressionContext, strategy: Strategy) void
+```
+
+### `setOptions`
+
+Apply a whole `CompressionOptions` struct:
+
+```zig
+pub fn setOptions(self: *CompressionContext, options: CompressionOptions) !void
+```
+
+Fails only when options require allocating multithreaded state and that
+allocation fails. Use it to change level, checksum, dictionary, LDM parameters,
+and worker count in one call.
+
+### `setWorkers`
+
+Set the worker count for multithreaded compression:
+
+```zig
+pub fn setWorkers(self: *CompressionContext, count: usize) !void
+```
+
+### `setDictionary`
+
+Attach (or clear, with `null`) a dictionary:
+
+```zig
+pub fn setDictionary(self: *CompressionContext, dictionary: ?*const Dictionary) void
 ```
 
 ### `setPledgedSrcSize`

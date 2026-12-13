@@ -22,7 +22,6 @@ large_decompressed.txt
 
 
 # IDE
-.vscode/
 .idea/
 *.swp
 *~
@@ -31,3 +30,5 @@ zstd/
 temp_*.py
 *.bin
 *.txt
+config.bat
+node_modules

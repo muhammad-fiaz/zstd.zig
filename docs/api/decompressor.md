@@ -1,6 +1,7 @@
 ---
 title: DecompressionContext
-description: Reusable decompression context.
+description: Reusable DecompressionContext and Decoder with window limits, dictionary control, and buffer or allocator output.
+keywords: "DecompressionContext, reusable decompressor, frame decoding, reset context, zstd decoder"
 ---
 
 > **Spec conformance:** zstd.zig implements the [Zstandard 1.6.0 specification](https://github.com/facebook/zstd/blob/dev/doc/zstd_compression_format.md) natively in Zig - every algorithm, frame element, and default table in this document follows that version.

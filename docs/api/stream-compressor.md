@@ -1,6 +1,7 @@
 ---
 title: StreamingCompressor
-description: Chunk-based streaming compression for large data.
+description: "StreamingCompressor (CStream): incremental compression, EndDirective flushing, and bounded output buffers."
+keywords: "StreamingCompressor, CStream, incremental compression, EndDirective, zstd streaming api"
 ---
 
 > **Spec conformance:** zstd.zig implements the [Zstandard 1.6.0 specification](https://github.com/facebook/zstd/blob/dev/doc/zstd_compression_format.md) natively in Zig - every algorithm, frame element, and default table in this document follows that version.
@@ -115,7 +116,7 @@ pub const EndDirective = enum { cont, flush, end };
 
 | Directive | Description |
 |-----------|-------------|
-| `.cont` | Buffer input, only header may be emitted initially |
+| `.cont` | Keep the stream open; full blocks are emitted as they arrive, a partial block stays buffered |
 | `.flush` | Flush buffered data as block(s) |
 | `.end` | Finalize stream, emit last blocks + checksum if enabled |
 

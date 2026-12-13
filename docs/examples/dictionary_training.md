@@ -1,6 +1,7 @@
 ---
 title: Dictionary Training
 description: Training custom compression dictionaries via train, trainCover, and trainFastCover.
+keywords: "dictionary training example, train, trainCover, trainFastCover, sample corpus, dictionary builder"
 ---
 
 # Dictionary Training
@@ -95,7 +96,7 @@ train          4096 bytes  (id 24301)
 trainCover     4096 bytes  (k=6 d=32)
 trainFastCover 4096 bytes  (k=6 d=32 f=20 accel=2)
 
-114-byte sample: 87 bytes without a dictionary, 61 with one
+114-byte sample: 87 bytes without a dictionary, 55 with one
 Verified a trained dictionary round trip
 ```
 

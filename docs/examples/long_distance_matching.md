@@ -1,6 +1,7 @@
 ---
 title: Long-Distance Matching
 description: Long-distance match finding with gear hashing and window bounding.
+keywords: "long distance matching, LDM, gear hash, large window, repeated data, rolling hash"
 ---
 
 # Long-Distance Matching
@@ -101,12 +102,12 @@ pub fn main(init: std.process.Init) !void {
 ```text
 input: 1572864 bytes, with the last 524288 a copy of the first 524288
 
-without LDM: 788729 bytes
-with LDM:    788729 bytes
+without LDM: 786932 bytes
+with LDM:    786932 bytes
 expected LDM to be smaller on this input
 
 LDM frame round tripped; window 8388608 bytes, dict id 0
-same through a context: 788729 bytes
+same through a context: 786932 bytes
 ```
 
 ## Explanation

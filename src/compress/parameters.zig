@@ -150,7 +150,7 @@ pub fn getParams(level: i32, src_size: usize, dictSize: usize) CompressionParame
         const srcLog: u8 = if (tSize < (1 << constants.hash_log_min))
             constants.hash_log_min
         else
-            @as(u8, @intCast(64 - @clz(tSize - 1)));
+            @intCast(std.math.log2_int_ceil(u64, tSize));
         if (cp.windowLog > srcLog) cp.windowLog = srcLog;
     }
     if (cp.windowLog < constants.window_log_absolutemin) {

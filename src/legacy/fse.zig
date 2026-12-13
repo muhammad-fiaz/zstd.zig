@@ -123,7 +123,7 @@ pub fn readNCount(out: *NCountHeader, max_symbol_init: usize, src: []const u8) e
         // The encoded value is one more than the count, with zero meaning
         // "less than one" after the decrement.
         count -= 1;
-        remaining -= if (count < 0) -count else count;
+        remaining -= @intCast(@abs(count));
         out.norm[char_num] = @intCast(count);
         char_num += 1;
         previous0 = count == 0;

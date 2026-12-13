@@ -14,10 +14,10 @@ Thank you for your interest in contributing to zstd.zig!
 
 ### Prerequisites
 
-* Zig 0.17.0 or later
+* Zig 0.17.1 or later
 * Git
 
-### Installing Zig 0.17.0
+### Installing Zig 0.17.1
 
 Download from [ziglang.org](https://ziglang.org/download/) or use a package manager:
 
@@ -95,7 +95,7 @@ src/
   fse/              FSE tables, normalized counts, encode and decode
   huffman/          Huffman table construction, encode and decode
   streaming/        streaming compressor and decompressor
-  legacy/           pre-1.0 frame detection, v0.1 decoding, refusal for v0.2-v0.7
+  legacy/           pre-1.0 frame detection and native v0.1-v0.7 decoding
 ```
 
 Each subsystem is a directory rather than a flat set of files, because the split is

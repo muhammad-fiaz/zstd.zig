@@ -55,7 +55,7 @@ pub const EntropyTables = struct {
     literal_lengths: DictCode,
     repeats: RepeatOffsets,
 
-    fn deinit(self: *EntropyTables) void {
+    pub fn deinit(self: *EntropyTables) void {
         if (self.literals) |*table| table.deinit();
         self.offsets.deinit();
         self.match_lengths.deinit();
@@ -168,9 +168,30 @@ pub const PreparedDictionary = struct {
         return RepeatOffsets.initial;
     }
 };
+/// Reads a full dictionary's entropy tables and reports where its content
+/// starts, or null when `source` is not a dictionary carrying tables. The
+/// caller owns the returned tables. A magic-prefixed buffer whose body is plain
+/// content (`fromContent`) is reported as null, which keeps that form usable.
+pub fn parseDictionaryTables(allocator: std.mem.Allocator, source: []const u8) errors.ZstdError!?DictionaryTables {
+    if (source.len < 8) return null;
+    if (bits.readLe32(source[0..4]) != constants.magic_dictionary) return null;
+    const loaded = loadEntropy(allocator, source[8..]) catch |err| switch (err) {
+        error.OutOfMemory => return error.OutOfMemory,
+        else => return null,
+    };
+    return .{ .tables = loaded.tables, .content_offset = 8 + loaded.consumed };
+}
+
+/// Entropy tables read from a dictionary plus the offset where its content
+/// begins, so a loader can keep both without re-parsing.
+pub const DictionaryTables = struct {
+    tables: EntropyTables,
+    content_offset: usize,
+};
+
 /// Tables read from a dictionary, plus how many bytes they occupied so the
 /// caller can find the content that follows.
-const LoadedEntropy = struct { tables: EntropyTables, consumed: usize };
+pub const LoadedEntropy = struct { tables: EntropyTables, consumed: usize };
 /// Reads the tables from `body`, which starts just after the magic and ID.
 fn loadEntropy(allocator: std.mem.Allocator, body: []const u8) errors.ZstdError!LoadedEntropy {
     var pos: usize = 0;
@@ -367,7 +388,7 @@ fn decompressWithDictAlloc(
     const bound = try decompress_mod.decompressBound(allocator, src);
     const out = try allocator.alloc(u8, if (bound == 0) src.len * 4 + 1024 else bound);
     errdefer allocator.free(out);
-    const n = try decompress_mod.decompressIntoDictLimits(allocator, out, src, dict.content(), .{
+    const n = try decompress_mod.decompressIntoDictPreparedLimits(allocator, out, src, dict.content(), dict.entropyTables(), .{
         .dictId = dict.dictId(),
     });
     return allocator.realloc(out, n) catch out;
@@ -482,6 +503,41 @@ test "a prepared dictionary's content excludes its tables" {
     try testing.expect(content.len > 0);
     // Content lives at the tail of the buffer, so it must be a suffix of it.
     try testing.expectEqualSlices(u8, content, reference_dictionary[reference_dictionary.len - content.len ..]);
+}
+test "a full dictionary's content starts after its entropy tables" {
+    // A trained dictionary is magic, ID, entropy tables, repeat offsets, then
+    // content. Only the content is match history: a distance that reached into
+    // the tables would mean something different to a conforming decoder.
+    const alloc = testing.allocator;
+    var dict = try dictionary_mod.loadDictionary(alloc, &reference_dictionary);
+    defer dict.deinit();
+
+    try testing.expectEqual(reference_dictionary_id, dict.dictId());
+    try testing.expect(dict.entropyTables() != null);
+    try testing.expect(dict.content().len < reference_dictionary.len);
+    try testing.expectEqualSlices(u8, dict.content(), reference_dictionary[reference_dictionary.len - dict.content().len ..]);
+}
+test "a repeat-mode frame against a full dictionary decodes" {
+    // Produced by `zstd -19 -D` on payload drawn from this dictionary. Its
+    // first block reuses the dictionary's Huffman and FSE tables in repeat mode
+    // and continues its repeat offsets, which is only decodable when the
+    // dictionary's entropy state seeds the frame.
+    const alloc = testing.allocator;
+    var dict = try dictionary_mod.loadDictionary(alloc, &reference_dictionary);
+    defer dict.deinit();
+
+    const unit = "alpha bravo charlie delta echo foxtrot golf hotel india juliet\r\n";
+    var payload: [unit.len * 30]u8 = undefined;
+    for (0..30) |i| @memcpy(payload[i * unit.len ..][0..unit.len], unit);
+
+    const frame = [_]u8{
+        0x28, 0xB5, 0x2F, 0xFD, 0x67, 0x9E, 0x41, 0xCC, 0x34, 0x80, 0x06, 0x85,
+        0x00, 0x00, 0x08, 0x61, 0x04, 0xFC, 0x3D, 0x0F, 0xB0, 0x2B, 0x15, 0x6C,
+        0x66, 0xC4, 0x42, 0xB2, 0xFB, 0x1F, 0xFD, 0xD5, 0xF7, 0xA9,
+    };
+    const back = try decompressWithDictAlloc(alloc, &frame, &dict);
+    defer alloc.free(back);
+    try testing.expectEqualSlices(u8, &payload, back);
 }
 test "a dictionary with a different ID is still a dictionary" {
     // Correct magic, wrong ID: still loadable, different ID. The ID is what a

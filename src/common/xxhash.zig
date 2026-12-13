@@ -1,4 +1,4 @@
-//! XXH64 hash implementation reusing the Zig 0.17.0 standard library (std.hash.XxHash64).
+//! XXH64 hash implementation reusing the Zig 0.17.1 standard library (std.hash.XxHash64).
 
 const std = @import("std");
 

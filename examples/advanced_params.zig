@@ -14,7 +14,7 @@ pub fn main() !void {
     base.checksum = true;
     const compressed = try zstd.compressWithOptions(allocator, data.items, base);
     defer allocator.free(compressed);
-    std.debug.print("Advanced compress: {d} -> {d} (strategy={s}, window_log={d})\n", .{ data.items.len, compressed.len, @tagName(base.strategy), base.windowLog });
+    std.debug.print("Advanced compress: {d} -> {d} (strategy={s}, window_log={d})\n", .{ data.items.len, compressed.len, @tagName(base.effectiveStrategy(data.items.len)), base.windowLog });
     const hdr = try zstd.getFrameHeader(compressed);
     std.debug.assert(hdr.checksumFlag);
     std.debug.assert(hdr.windowSize >= data.items.len);

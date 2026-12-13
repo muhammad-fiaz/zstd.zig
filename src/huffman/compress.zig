@@ -82,7 +82,7 @@ pub const Table = struct {
             if (c == 0) continue;
             bits += @as(u64, c) * self.lengths[s];
         }
-        return @intCast((bits + 7) / 8);
+        return @intCast(std.math.divCeil(u64, bits, 8) catch unreachable);
     }
 };
 
@@ -493,7 +493,7 @@ pub fn compress4X(dst: []u8, src: []const u8, table: *const Table) errors.ZstdEr
     // Jump table plus the minimum room each of the four streams needs.
     if (dst.len < 6 + 4 * 9) return 0;
 
-    const segment = (src.len + 3) / 4;
+    const segment = std.math.divCeil(usize, src.len, 4) catch unreachable;
     const ends = [_]usize{ segment, 2 * segment, 3 * segment, src.len };
     // The source split and the destination cursor are independent: a stream's
     // compressed size is not its regenerated size, so the jump table records

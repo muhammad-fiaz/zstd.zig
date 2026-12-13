@@ -42,7 +42,7 @@ pub const DecompressionContext = struct {
     }
 
     pub fn decompress(self: *DecompressionContext, dst: []u8, src: []const u8) !usize {
-        return decompress_mod.decompressIntoLimits(self.allocator, dst, src, self.dictContent(), .{
+        return decompress_mod.decompressIntoDictPreparedLimits(self.allocator, dst, src, self.dictContent(), if (self.dict) |d| d.entropyTables() else null, .{
             .maxWindowSize = self.maxWindowSize,
             .dictId = self.dictId(),
         });

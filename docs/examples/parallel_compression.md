@@ -1,6 +1,7 @@
 ---
 title: Parallel Compression
 description: Multithreaded Zstandard compression using isolated contexts or worker pools.
+keywords: "parallel compression, multithreading, worker pool, MTCompressor, thread per context"
 ---
 
 # Parallel Compression
@@ -170,14 +171,14 @@ pub fn main(init: std.process.Init) !void {
 ```text
 64 messages of 32 KiB, 4 threads
 
-one thread:  2097152 -> 863087 bytes
-4 threads:  2097152 -> 863087 bytes
+one thread:  2097152 -> 733004 bytes
+4 threads:  2097152 -> 733004 bytes
 
 OK: 64 frames round tripped across 4 threads, identical totals
 
 one 4 MiB input, level 3 with a checksum:
-  one frame, one thread:  3147174 bytes
-  one frame, 4 workers: 3147400 bytes
+  one frame, one thread:  3146997 bytes
+  one frame, 4 workers: 3147225 bytes
   both decode back to the 4194304 byte input
 
 OK: one frame compressed by 4 workers decodes like any other
