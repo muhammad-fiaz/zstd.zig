@@ -11,8 +11,6 @@
 <a href="https://github.com/muhammad-fiaz/zstd.zig/blob/main/LICENSE"><img src="https://img.shields.io/badge/License-MIT-blue.svg" alt="License"></a>
 <img src="https://img.shields.io/badge/platforms-linux%20%7C%20windows%20%7C%20macos-blue" alt="Supported Platforms">
 <a href="https://github.com/muhammad-fiaz/zstd.zig/releases/latest"><img src="https://img.shields.io/github/v/release/muhammad-fiaz/zstd.zig?label=Latest%20Release&style=flat-square" alt="Latest Release"></a>
-<a href="https://pay.muhammadfiaz.com"><img src="https://img.shields.io/badge/Sponsor-pay.muhammadfiaz.com-ff69b4?style=flat&logo=heart" alt="Sponsor"></a>
-<a href="https://github.com/sponsors/muhammad-fiaz"><img src="https://img.shields.io/badge/Sponsor-GitHub-pink?style=social&logo=github" alt="GitHub Sponsors"></a>
 <a href="https://hits.sh/muhammad-fiaz/zstd.zig/"><img src="https://hits.sh/muhammad-fiaz/zstd.zig.svg?label=Visitors&extraCount=0&color=green" alt="Repo Visitors"></a>
 
 <p><em>Fast, native Zstandard compression for Zig.</em></p>
@@ -21,6 +19,7 @@
 <a href="https://muhammad-fiaz.github.io/zstd.zig/api/">API Reference</a> |
 <a href="https://muhammad-fiaz.github.io/zstd.zig/guide/getting-started">Quick Start</a> |
 <a href="CONTRIBUTING.md">Contributing</a></b>
+<a href="https://github.com/sponsors/muhammad-fiaz"><img src="https://img.shields.io/badge/GitHub%20Sponsors-Sponsor-181717?logo=github" alt="GitHub Sponsors"></a>
 
 </div>
 
@@ -146,8 +145,8 @@ const target = b.standardTargetOptions(.{});
 const optimize = b.standardOptimizeOption(.{});
 
 const zstd_dep = b.dependency("zstd", .{
-    .target = target,
-    .optimize = optimize,
+ .target = target,
+ .optimize = optimize,
 });
 exe.root_module.addImport("zstd", zstd_dep.module("zstd"));
 ```
@@ -174,15 +173,15 @@ defer allocator.free(decompressed);
 
 ```zig
 const compressed = try zstd.compressWithOptions(allocator, data, .{
-    .level = 9,
-    .strategy = .btlazy2,
-    .checksum = true,
-    .windowLog = 20,
+ .level = 9,
+ .strategy = .btlazy2,
+ .checksum = true,
+ .windowLog = 20,
 });
 defer allocator.free(compressed);
 
 const decompressed = try zstd.decompressWithOptions(allocator, compressed, .{
-    .maxWindowSize = 10 * 1024 * 1024,
+ .maxWindowSize = 10 * 1024 * 1024,
 });
 defer allocator.free(decompressed);
 ```
@@ -244,8 +243,8 @@ defer dict.deinit();
 
 // Compress with dictionary
 const comp = try zstd.compressWithOptions(allocator, payload, .{
-    .level = 9,
-    .dictionary = &dict,
+ .level = 9,
+ .dictionary = &dict,
 });
 defer allocator.free(comp);
 
@@ -258,11 +257,11 @@ defer allocator.free(restored);
 
 ```zig
 if (zstd.isFrame(data)) {
-    const hdr = try zstd.getFrameHeader(data);
-    std.debug.print("Content size: {d}\n", .{hdr.contentSize});
-    std.debug.print("Window size:  {d}\n", .{hdr.windowSize});
-    std.debug.print("Checksum:     {}\n", .{hdr.checksumFlag});
-    std.debug.print("Dict ID:      {d}\n", .{hdr.dictId});
+ const hdr = try zstd.getFrameHeader(data);
+ std.debug.print("Content size: {d}\n", .{hdr.contentSize});
+ std.debug.print("Window size: {d}\n", .{hdr.windowSize});
+ std.debug.print("Checksum: {}\n", .{hdr.checksumFlag});
+ std.debug.print("Dict ID: {d}\n", .{hdr.dictId});
 }
 ```
 
@@ -352,3 +351,7 @@ MIT License - see [LICENSE](LICENSE) for details.
 ## Author
 
 **Muhammad Fiaz** (https://github.com/muhammad-fiaz)
+
+## Support
+
+If this project helps you, support its development through [GitHub Sponsors](https://github.com/sponsors/muhammad-fiaz).
